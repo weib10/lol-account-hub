@@ -1,0 +1,39 @@
+/* 電腦版（style.css）與手機頁（m.css）共用的色票；在各自的樣式表之前載入。
+   手機頁不設定 data-theme，由 prefers-color-scheme 跟隨系統深淺色。 */
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --text: #1c1f24;
+  --muted: #5d6673;
+  --line: #dde1e7;
+  --accent: #2459c4;
+  --accent-text: #ffffff;
+  --ok: #1d7a3e;
+  --warn: #9a5b00;
+  --bad: #b3261e;
+  --chip: #eef1f5;
+  --focus: #2459c4;
+  /* 輸入框底色與框線：跟面板分得出來，不只靠一條細線 */
+  --field: #ffffff;
+  --field-line: #c4cad3;
+  /* 次要按鈕的底色與上緣高光（unslop 第二輪，U39） */
+  --raised: var(--panel);
+  --raised-edge: none;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15171b; --panel: #1d2026; --text: #e7e9ec; --muted: #9ea7b3; --line: #2e333b;
+    --accent: #6f9bff; --accent-text: #0d1424; --ok: #5cc884; --warn: #e2a948; --bad: #ff8a80; --chip: #272b33;
+    --focus: #8fb2ff; --field: #15171b; --field-line: #434a55;
+    --raised: #262a31; --raised-edge: inset 0 1px 0 rgb(255 255 255 / .06);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15171b; --panel: #1d2026; --text: #e7e9ec; --muted: #9ea7b3; --line: #2e333b;
+  --accent: #6f9bff; --accent-text: #0d1424; --ok: #5cc884; --warn: #e2a948; --bad: #ff8a80; --chip: #272b33;
+  --focus: #8fb2ff; --field: #15171b; --field-line: #434a55;
+  --raised: #262a31; --raised-edge: inset 0 1px 0 rgb(255 255 255 / .06);
+  color-scheme: dark;
+}

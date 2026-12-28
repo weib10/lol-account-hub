@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LoL 帳號管理</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header class="bar">
+  <h1 class="brand"><img src="/favicon.ico" width="32" height="32" alt="">LoL 帳號管理</h1>
+  <div class="spacer"></div>
+  <button id="add" class="primary"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>新增帳號</button>
+  <button id="import" title="一次貼上多筆帳號">匯入</button>
+  <button id="settings">設定與備份</button>
+  <button id="lock" class="lock icon-btn" aria-live="polite">已鎖定</button>
+</header>
+
+<!-- 常駐的提示（斷線、新版、備份失敗…）在清單上方；切帳的橫幅在 main 後面、固定在視窗底部（Tab 順序跟畫面一致） -->
+<div id="notices" aria-live="polite"></div>
+
+<main>
+  <div class="toolbar">
+    <div class="views" role="group" aria-label="帳號分類">
+      <button data-view="active" aria-pressed="true">使用中</button>
+      <button data-view="archived" aria-pressed="false">封存</button>
+    </div>
+    <input id="search" type="search" placeholder="搜尋帳號、備註、自訂欄位" aria-label="搜尋">
+    <div class="layout" role="group" aria-label="檢視方式">
+      <button data-layout="list" aria-label="清單" title="清單檢視" aria-pressed="true">清單</button>
+      <button data-layout="cards" aria-label="卡片" title="卡片檢視" aria-pressed="false">卡片</button>
+    </div>
+  </div>
+  <div id="groups" class="groups" role="group" aria-label="群組" hidden></div>
+  <p id="client-line" class="muted"></p>
+  <p id="hidden-drafts" class="drafts-note" role="status" hidden></p>
+  <ul id="list" class="list"></ul>
+  <div id="empty" class="empty-state" hidden>
+    <p id="empty-text"></p>
+    <button id="clear-search" hidden>清除搜尋</button>
+    <!-- 還沒有任何帳號時：空狀態自己帶按鈕，不叫人去找頁首的 -->
+    <div id="empty-actions" class="empty-actions" hidden>
+      <button id="empty-add" class="primary">新增帳號</button>
+      <button id="empty-import">匯入</button>
+    </div>
+  </div>
+</main>
+
+<div id="banners" aria-live="polite"></div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<dialog id="dlg" aria-labelledby="dlg-title">
+  <form method="dialog" id="dlg-form">
+    <h2 id="dlg-title"></h2>
+    <div id="dlg-body"></div>
+    <p id="dlg-error" class="error" role="alert" hidden></p>
+    <div class="dlg-actions">
+      <button id="dlg-cancel" type="button">取消</button>
+      <button id="dlg-ok" value="ok" class="primary">確定</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

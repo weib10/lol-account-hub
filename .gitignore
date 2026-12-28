@@ -1,0 +1,21 @@
+target/
+/bin/
+*.db
+*.dpapi
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+*.log.*
+.env
+.env.*
+!.env.example
+RiotGamesPrivateSettings.yaml
+# 本機測試帳密，不進 repo
+/.test_account
+/.test_passwd
+
+# 前端型別檢查用的 TypeScript（lam\package.json）
+node_modules/
+

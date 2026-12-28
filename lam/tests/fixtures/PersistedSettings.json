@@ -1,0 +1,1400 @@
+{
+    "description": "The settings in this file are persisted server-side. This file is generated automatically. Editing it is not recommended. Modify SettingsToPersist.json to specify which settings are persisted.",
+    "files": [
+        {
+            "name": "Game.cfg",
+            "sections": [
+                {
+                    "name": "Accessibility",
+                    "settings": [
+                        {
+                            "name": "ColorBrightness",
+                            "value": "0.1000"
+                        },
+                        {
+                            "name": "ColorContrast",
+                            "value": "0.2000"
+                        },
+                        {
+                            "name": "ColorGamma",
+                            "value": "0.3000"
+                        },
+                        {
+                            "name": "ColorLevel",
+                            "value": "0.4000"
+                        }
+                    ]
+                },
+                {
+                    "name": "Chat",
+                    "settings": [
+                        {
+                            "name": "EnableChatFilter",
+                            "value": "1"
+                        },
+                        {
+                            "name": "NativeOffsetX",
+                            "value": "0.6000"
+                        },
+                        {
+                            "name": "NativeOffsetY",
+                            "value": "0.7000"
+                        },
+                        {
+                            "name": "ReplayNativeOffsetX",
+                            "value": "0.8000"
+                        },
+                        {
+                            "name": "ReplayNativeOffsetY",
+                            "value": "0.9000"
+                        }
+                    ]
+                },
+                {
+                    "name": "ColorPalette",
+                    "settings": [
+                        {
+                            "name": "ColorPalette",
+                            "value": "0"
+                        }
+                    ]
+                },
+                {
+                    "name": "FloatingText",
+                    "settings": [
+                        {
+                            "name": "Damage_Enabled",
+                            "value": "1"
+                        },
+                        {
+                            "name": "Dodge_Enabled",
+                            "value": "0"
+                        },
+                        {
+                            "name": "EnemyDamage_Enabled",
+                            "value": "1"
+                        },
+                        {
+                            "name": "Experience_Enabled",
+                            "value": "0"
+                        },
+                        {
+                            "name": "Gold_Enabled",
+                            "value": "1"
+                        },
+                        {
+                            "name": "Heal_Enabled",
+                            "value": "0"
+                        },
+                        {
+                            "name": "Invulnerable_Enabled",
+                            "value": "1"
+                        },
+                        {
+                            "name": "Level_Enabled",
+                            "value": "0"
+                        },
+                        {
+                            "name": "ManaDamage_Enabled",
+                            "value": "1"
+                        },
+                        {
+                            "name": "QuestReceived_Enabled",
+                            "value": "0"
+                        },
+                        {
+                            "name": "Score_Enabled",
+                            "value": "1"
+                        },
+                        {
+                            "name": "Special_Enabled",
+                            "value": "0"
+                        }
+                    ]
+                },
+                {
+                    "name": "General",
+                    "settings": [
+                        {
+                            "name": "AutoAcquireTarget",
+                            "value": "1"
+                        },
+                        {
+                            "name": "CameraMode",
+                            "value": "0"
+                        },
+                        {
+                            "name": "CameraModeWASD",
+                            "value": "1"
+                        },
+                        {
+                            "name": "CameraOffsetScale",
+                            "value": "0.6000"
+                        },
+                        {
+                            "name": "CameraZoomOnMouseScroll",
+                            "value": "1"
+                        },
+                        {
+                            "name": "CfgVersion",
+                            "value": "synthetic"
+                        },
+                        {
+                            "name": "CursorOverride",
+                            "value": "1"
+                        },
+                        {
+                            "name": "CursorScale",
+                            "value": "0.0000"
+                        },
+                        {
+                            "name": "DashHandlingType",
+                            "value": "1"
+                        },
+                        {
+                            "name": "DynamicCameraSpeed",
+                            "value": "0.2000"
+                        },
+                        {
+                            "name": "EnableAudio",
+                            "value": "1"
+                        },
+                        {
+                            "name": "EnableLeftMouseButtonAttackMove",
+                            "value": "0"
+                        },
+                        {
+                            "name": "EnableScoutAheadPopOut",
+                            "value": "1"
+                        },
+                        {
+                            "name": "EnableScreenShake",
+                            "value": "0"
+                        },
+                        {
+                            "name": "EnableTargetedAttackMove",
+                            "value": "1"
+                        },
+                        {
+                            "name": "FlashHandlingType",
+                            "value": "0"
+                        },
+                        {
+                            "name": "GameMouseSpeed",
+                            "value": "1"
+                        },
+                        {
+                            "name": "OSXMouseAcceleration",
+                            "value": "0"
+                        },
+                        {
+                            "name": "OffsetEdgepanSpeed",
+                            "value": "0.1000"
+                        },
+                        {
+                            "name": "PredictMovement",
+                            "value": "0"
+                        },
+                        {
+                            "name": "RecommendJunglePaths",
+                            "value": "1"
+                        },
+                        {
+                            "name": "RelativeTeamColors",
+                            "value": "0"
+                        },
+                        {
+                            "name": "ShowTurretRangeIndicators",
+                            "value": "1"
+                        },
+                        {
+                            "name": "SnapCameraOnRespawn",
+                            "value": "0"
+                        },
+                        {
+                            "name": "TargetChampionsOnlyAsToggle",
+                            "value": "1"
+                        },
+                        {
+                            "name": "ThemeMusic",
+                            "value": "0"
+                        },
+                        {
+                            "name": "WASDMovementRotation",
+                            "value": "1"
+                        }
+                    ]
+                },
+                {
+                    "name": "HUD",
+                    "settings": [
+                        {
+                            "name": "AutoDisplayTarget",
+                            "value": "0"
+                        },
+                        {
+                            "name": "CameraLockMode",
+                            "value": "1"
+                        },
+                        {
+                            "name": "ChatChannelVisibility",
+                            "value": "0"
+                        },
+                        {
+                            "name": "ChatScale",
+                            "value": "1"
+                        },
+                        {
+                            "name": "DeathRecapScale",
+                            "value": "0.4000"
+                        },
+                        {
+                            "name": "DisableHudSpellClick",
+                            "value": "1"
+                        },
+                        {
+                            "name": "DrawHealthBars",
+                            "value": "0"
+                        },
+                        {
+                            "name": "DynamicCameraLockMode",
+                            "value": "1"
+                        },
+                        {
+                            "name": "EmotePopupUIDisplayMode",
+                            "value": "0"
+                        },
+                        {
+                            "name": "EmoteSize",
+                            "value": "1"
+                        },
+                        {
+                            "name": "EnableItemComponentPurchasing",
+                            "value": "0"
+                        },
+                        {
+                            "name": "EnableLineMissileVis",
+                            "value": "1"
+                        },
+                        {
+                            "name": "EternalsMilestoneDisplayMode",
+                            "value": "0"
+                        },
+                        {
+                            "name": "FlashScreenWhenDamaged",
+                            "value": "1"
+                        },
+                        {
+                            "name": "FlashScreenWhenStunned",
+                            "value": "0"
+                        },
+                        {
+                            "name": "FlipMiniMap",
+                            "value": "1"
+                        },
+                        {
+                            "name": "GlobalScale",
+                            "value": "0.6000"
+                        },
+                        {
+                            "name": "HideEnemySummonerEmotes",
+                            "value": "1"
+                        },
+                        {
+                            "name": "HidePlayerNames",
+                            "value": "0"
+                        },
+                        {
+                            "name": "HideReciprocityFist",
+                            "value": "1"
+                        },
+                        {
+                            "name": "KeyboardScrollSpeed",
+                            "value": "0.0000"
+                        },
+                        {
+                            "name": "MapScrollSpeed",
+                            "value": "0.1000"
+                        },
+                        {
+                            "name": "MiddleClickDragScrollEnabled",
+                            "value": "0"
+                        },
+                        {
+                            "name": "MiddleMouseScrollSpeed",
+                            "value": "0.3000"
+                        },
+                        {
+                            "name": "MinimapEnableAllTimers",
+                            "value": "0"
+                        },
+                        {
+                            "name": "MinimapMoveSelf",
+                            "value": "1"
+                        },
+                        {
+                            "name": "MinimapScale",
+                            "value": "0.6000"
+                        },
+                        {
+                            "name": "MinimapScaleSpectator",
+                            "value": "0.7000"
+                        },
+                        {
+                            "name": "MirroredScoreboard",
+                            "value": "0"
+                        },
+                        {
+                            "name": "Movement Mode",
+                            "value": "1"
+                        },
+                        {
+                            "name": "NameTagDisplay",
+                            "value": "0"
+                        },
+                        {
+                            "name": "NumericCooldownFormat",
+                            "value": "1"
+                        },
+                        {
+                            "name": "ObjectiveVoteScale",
+                            "value": "0.2000"
+                        },
+                        {
+                            "name": "PracticeToolScale",
+                            "value": "0.3000"
+                        },
+                        {
+                            "name": "ScrollSmoothingEnabled",
+                            "value": "0"
+                        },
+                        {
+                            "name": "ShopScale",
+                            "value": "0.5000"
+                        },
+                        {
+                            "name": "ShowAllChannelChat",
+                            "value": "0"
+                        },
+                        {
+                            "name": "ShowAllChannelChatSpectator",
+                            "value": "1"
+                        },
+                        {
+                            "name": "ShowAlliedChat",
+                            "value": "0"
+                        },
+                        {
+                            "name": "ShowAttackRadius",
+                            "value": "1"
+                        },
+                        {
+                            "name": "ShowAutoAttackRangeIndicatorLine",
+                            "value": "0"
+                        },
+                        {
+                            "name": "ShowChampionIndicator",
+                            "value": "1"
+                        },
+                        {
+                            "name": "ShowFPSAndLatency",
+                            "value": "0"
+                        },
+                        {
+                            "name": "ShowHealthBarShake",
+                            "value": "1"
+                        },
+                        {
+                            "name": "ShowLastHitAssist",
+                            "value": "0"
+                        },
+                        {
+                            "name": "ShowNeutralCamps",
+                            "value": "1"
+                        },
+                        {
+                            "name": "ShowOffScreenPointsOfInterest",
+                            "value": "0"
+                        },
+                        {
+                            "name": "ShowPlayerPerks",
+                            "value": "1"
+                        },
+                        {
+                            "name": "ShowPlayerStats",
+                            "value": "0"
+                        },
+                        {
+                            "name": "ShowSpellCosts",
+                            "value": "1"
+                        },
+                        {
+                            "name": "ShowSpellRecommendations",
+                            "value": "0"
+                        },
+                        {
+                            "name": "ShowStatsPanel_StatStones",
+                            "value": "1"
+                        },
+                        {
+                            "name": "ShowSummonerNames",
+                            "value": "0"
+                        },
+                        {
+                            "name": "ShowSummonerNamesInScoreboard",
+                            "value": "1"
+                        },
+                        {
+                            "name": "ShowTeamFramesOnLeft",
+                            "value": "0"
+                        },
+                        {
+                            "name": "ShowTimestamps",
+                            "value": "1"
+                        },
+                        {
+                            "name": "SmartCastOnKeyRelease",
+                            "value": "0"
+                        },
+                        {
+                            "name": "SmartCastWithIndicator_CastWhenNewSpellSelected",
+                            "value": "1"
+                        }
+                    ]
+                },
+                {
+                    "name": "ItemShop",
+                    "settings": [
+                        {
+                            "name": "BootsPanelPinned",
+                            "value": "0"
+                        },
+                        {
+                            "name": "ConsumablesPanelPinned",
+                            "value": "1"
+                        },
+                        {
+                            "name": "CurrentTab",
+                            "value": "0"
+                        },
+                        {
+                            "name": "InventoryPanelPinned",
+                            "value": "1"
+                        },
+                        {
+                            "name": "InvertDisplayOrder",
+                            "value": "0"
+                        },
+                        {
+                            "name": "NativeOffsetX",
+                            "value": "0.3000"
+                        },
+                        {
+                            "name": "NativeOffsetY",
+                            "value": "0.4000"
+                        }
+                    ]
+                },
+                {
+                    "name": "LossOfControl",
+                    "settings": [
+                        {
+                            "name": "LossOfControlEnabled",
+                            "value": "1"
+                        },
+                        {
+                            "name": "ShowSlows",
+                            "value": "0"
+                        }
+                    ]
+                },
+                {
+                    "name": "Performance",
+                    "settings": [
+                        {
+                            "name": "EnableHUDAnimations",
+                            "value": "1"
+                        }
+                    ]
+                },
+                {
+                    "name": "TFTChat",
+                    "settings": [
+                        {
+                            "name": "NativeOffsetX",
+                            "value": "0.8000"
+                        },
+                        {
+                            "name": "NativeOffsetY",
+                            "value": "0.9000"
+                        }
+                    ]
+                },
+                {
+                    "name": "TFTHUD",
+                    "settings": [
+                        {
+                            "name": "EnableChat",
+                            "value": "0"
+                        }
+                    ]
+                },
+                {
+                    "name": "Voice",
+                    "settings": [
+                        {
+                            "name": "ShowVoiceChatHalos",
+                            "value": "1"
+                        },
+                        {
+                            "name": "ShowVoicePanelWithScoreboard",
+                            "value": "0"
+                        }
+                    ]
+                },
+                {
+                    "name": "Volume",
+                    "settings": [
+                        {
+                            "name": "AmbienceMute",
+                            "value": "1"
+                        },
+                        {
+                            "name": "AmbienceVolume",
+                            "value": "0.4000"
+                        },
+                        {
+                            "name": "AnnouncerMute",
+                            "value": "1"
+                        },
+                        {
+                            "name": "AnnouncerVolume",
+                            "value": "0.6000"
+                        },
+                        {
+                            "name": "MasterMute",
+                            "value": "1"
+                        },
+                        {
+                            "name": "MasterVolume",
+                            "value": "0.8000"
+                        },
+                        {
+                            "name": "MusicMute",
+                            "value": "1"
+                        },
+                        {
+                            "name": "MusicVolume",
+                            "value": "0.0000"
+                        },
+                        {
+                            "name": "NotificationsMute",
+                            "value": "1"
+                        },
+                        {
+                            "name": "NotificationsVolume",
+                            "value": "0.2000"
+                        },
+                        {
+                            "name": "PingsMute",
+                            "value": "1"
+                        },
+                        {
+                            "name": "PingsVolume",
+                            "value": "0.4000"
+                        },
+                        {
+                            "name": "SfxMute",
+                            "value": "1"
+                        },
+                        {
+                            "name": "SfxVolume",
+                            "value": "0.6000"
+                        },
+                        {
+                            "name": "VoiceMute",
+                            "value": "1"
+                        },
+                        {
+                            "name": "VoiceVolume",
+                            "value": "0.8000"
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "name": "Input.ini",
+            "sections": [
+                {
+                    "name": "GameEvents",
+                    "settings": [
+                        {
+                            "name": "evntPlayerPing",
+                            "value": "[Tab]"
+                        },
+                        {
+                            "name": "evntPlayerPingCursor",
+                            "value": "[Ctrl][F1]"
+                        },
+                        {
+                            "name": "evntPlayerPingCursorDanger",
+                            "value": "[Shift][q]"
+                        },
+                        {
+                            "name": "evntPlayerPingDanger",
+                            "value": "[Alt][w]"
+                        },
+                        {
+                            "name": "evtCameraLockToggle",
+                            "value": "[e]"
+                        },
+                        {
+                            "name": "evtCameraSnap",
+                            "value": "[r]"
+                        },
+                        {
+                            "name": "evtCastAvatarSpell1",
+                            "value": "[F2]"
+                        },
+                        {
+                            "name": "evtCastAvatarSpell2",
+                            "value": "[Button 4]"
+                        },
+                        {
+                            "name": "evtCastRoleBound",
+                            "value": "[Space]"
+                        },
+                        {
+                            "name": "evtCastSpell1",
+                            "value": "[Ctrl][1]"
+                        },
+                        {
+                            "name": "evtCastSpell2",
+                            "value": "[Tab]"
+                        },
+                        {
+                            "name": "evtCastSpell3",
+                            "value": "[Ctrl][F1]"
+                        },
+                        {
+                            "name": "evtCastSpell4",
+                            "value": "[Shift][q]"
+                        },
+                        {
+                            "name": "evtChampMasteryDisplay",
+                            "value": "[Alt][w]"
+                        },
+                        {
+                            "name": "evtChampionOnly",
+                            "value": "[e]"
+                        },
+                        {
+                            "name": "evtChatHistory",
+                            "value": "[r]"
+                        },
+                        {
+                            "name": "evtDragScrollLock",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtDrawHud",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtEmoteDance",
+                            "value": "[Space]"
+                        },
+                        {
+                            "name": "evtEmoteJoke",
+                            "value": "[Ctrl][1]"
+                        },
+                        {
+                            "name": "evtEmoteLaugh",
+                            "value": "[Tab]"
+                        },
+                        {
+                            "name": "evtEmoteTaunt",
+                            "value": "[Ctrl][F1]"
+                        },
+                        {
+                            "name": "evtEmoteToggle",
+                            "value": "[Shift][q]"
+                        },
+                        {
+                            "name": "evtLevelSpell1",
+                            "value": "[Alt][w]"
+                        },
+                        {
+                            "name": "evtLevelSpell2",
+                            "value": "[e]"
+                        },
+                        {
+                            "name": "evtLevelSpell3",
+                            "value": "[r]"
+                        },
+                        {
+                            "name": "evtLevelSpell4",
+                            "value": "[F2]"
+                        },
+                        {
+                            "name": "evtNormalCastAvatarSpell1",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtNormalCastAvatarSpell2",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtNormalCastItem1",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtNormalCastItem2",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtNormalCastItem3",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtNormalCastItem4",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtNormalCastItem5",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtNormalCastItem6",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtNormalCastRoleBound",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtNormalCastSpell1",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtNormalCastSpell2",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtNormalCastSpell3",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtNormalCastSpell4",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtNormalCastVisionItem",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtOnUIMouse4Pan",
+                            "value": "[Ctrl][F1]"
+                        },
+                        {
+                            "name": "evtOpenShop",
+                            "value": "[Shift][q]"
+                        },
+                        {
+                            "name": "evtPetMoveClick",
+                            "value": "[Alt][w],[e]"
+                        },
+                        {
+                            "name": "evtPlayerAttackMove",
+                            "value": "[e],[r]"
+                        },
+                        {
+                            "name": "evtPlayerAttackMoveClick",
+                            "value": "[r]"
+                        },
+                        {
+                            "name": "evtPlayerAttackOnlyClick",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtPlayerHoldPosition",
+                            "value": "[Button 4]"
+                        },
+                        {
+                            "name": "evtPlayerMoveClick",
+                            "value": "[Space]"
+                        },
+                        {
+                            "name": "evtPlayerPingAllIn",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtPlayerPingComeHere",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtPlayerPingMIA",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtPlayerPingOMW",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtPlayerPingPush",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtPlayerPingRadialDanger",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtPlayerPingVisionNeeded",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtPlayerStopPosition",
+                            "value": "[F2]"
+                        },
+                        {
+                            "name": "evtPushToTalk",
+                            "value": "[Button 4]"
+                        },
+                        {
+                            "name": "evtPushToTalkTeam",
+                            "value": "[Space]"
+                        },
+                        {
+                            "name": "evtRadialEmoteInstantOpen",
+                            "value": "[Ctrl][1]"
+                        },
+                        {
+                            "name": "evtRadialEmoteOpen",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtRadialEmotePlaySlot0",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtRadialEmotePlaySlot1",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtRadialEmotePlaySlot2",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtRadialEmotePlaySlot3",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtRadialEmotePlaySlot4",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtRadialEmotePlaySlot5",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtRadialEmotePlaySlot6",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtRadialEmotePlaySlot7",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtRadialEmotePlaySlot8",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtReciprocityMyBadTrigger",
+                            "value": "[Tab]"
+                        },
+                        {
+                            "name": "evtReciprocityTrigger",
+                            "value": "[Ctrl][F1]"
+                        },
+                        {
+                            "name": "evtScrollDown",
+                            "value": "[Shift][q]"
+                        },
+                        {
+                            "name": "evtScrollLeft",
+                            "value": "[Alt][w]"
+                        },
+                        {
+                            "name": "evtScrollRight",
+                            "value": "[e]"
+                        },
+                        {
+                            "name": "evtScrollUp",
+                            "value": "[r]"
+                        },
+                        {
+                            "name": "evtSelectAlly1",
+                            "value": "[F2]"
+                        },
+                        {
+                            "name": "evtSelectAlly2",
+                            "value": "[Button 4]"
+                        },
+                        {
+                            "name": "evtSelectAlly3",
+                            "value": "[Space]"
+                        },
+                        {
+                            "name": "evtSelectAlly4",
+                            "value": "[Ctrl][1]"
+                        },
+                        {
+                            "name": "evtSelectSelf",
+                            "value": "[Tab]"
+                        },
+                        {
+                            "name": "evtSelfCastAvatarSpell1",
+                            "value": "[Ctrl][F1],[Shift][q]"
+                        },
+                        {
+                            "name": "evtSelfCastAvatarSpell2",
+                            "value": "[Shift][q],[Alt][w]"
+                        },
+                        {
+                            "name": "evtSelfCastItem1",
+                            "value": "[Alt][w]"
+                        },
+                        {
+                            "name": "evtSelfCastItem2",
+                            "value": "[e]"
+                        },
+                        {
+                            "name": "evtSelfCastItem3",
+                            "value": "[r]"
+                        },
+                        {
+                            "name": "evtSelfCastItem4",
+                            "value": "[F2]"
+                        },
+                        {
+                            "name": "evtSelfCastItem5",
+                            "value": "[Button 4]"
+                        },
+                        {
+                            "name": "evtSelfCastItem6",
+                            "value": "[Space]"
+                        },
+                        {
+                            "name": "evtSelfCastRoleBound",
+                            "value": "[Ctrl][1],[Tab]"
+                        },
+                        {
+                            "name": "evtSelfCastSpell1",
+                            "value": "[Tab],[Ctrl][F1]"
+                        },
+                        {
+                            "name": "evtSelfCastSpell2",
+                            "value": "[Ctrl][F1],[Shift][q]"
+                        },
+                        {
+                            "name": "evtSelfCastSpell3",
+                            "value": "[Shift][q],[Alt][w]"
+                        },
+                        {
+                            "name": "evtSelfCastSpell4",
+                            "value": "[Alt][w],[e]"
+                        },
+                        {
+                            "name": "evtSelfCastVisionItem",
+                            "value": "[e]"
+                        },
+                        {
+                            "name": "evtShowCharacterMenu",
+                            "value": "[r]"
+                        },
+                        {
+                            "name": "evtShowHealthBars",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtShowScoreBoard",
+                            "value": "[Button 4]"
+                        },
+                        {
+                            "name": "evtShowSummonerNames",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtShowVoicePanel",
+                            "value": "[Ctrl][1]"
+                        },
+                        {
+                            "name": "evtSmartCastAvatarSpell1",
+                            "value": "[Tab]"
+                        },
+                        {
+                            "name": "evtSmartCastAvatarSpell2",
+                            "value": "[Ctrl][F1]"
+                        },
+                        {
+                            "name": "evtSmartCastItem1",
+                            "value": "[Shift][q]"
+                        },
+                        {
+                            "name": "evtSmartCastItem2",
+                            "value": "[Alt][w]"
+                        },
+                        {
+                            "name": "evtSmartCastItem3",
+                            "value": "[e]"
+                        },
+                        {
+                            "name": "evtSmartCastItem4",
+                            "value": "[r]"
+                        },
+                        {
+                            "name": "evtSmartCastItem5",
+                            "value": "[F2]"
+                        },
+                        {
+                            "name": "evtSmartCastItem6",
+                            "value": "[Button 4]"
+                        },
+                        {
+                            "name": "evtSmartCastRoleBound",
+                            "value": "[Space]"
+                        },
+                        {
+                            "name": "evtSmartCastSpell1",
+                            "value": "[Ctrl][1]"
+                        },
+                        {
+                            "name": "evtSmartCastSpell2",
+                            "value": "[Tab]"
+                        },
+                        {
+                            "name": "evtSmartCastSpell3",
+                            "value": "[Ctrl][F1]"
+                        },
+                        {
+                            "name": "evtSmartCastSpell4",
+                            "value": "[Shift][q]"
+                        },
+                        {
+                            "name": "evtSmartCastVisionItem",
+                            "value": "[Alt][w]"
+                        },
+                        {
+                            "name": "evtSmartCastWithIndicatorAvatarSpell1",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartCastWithIndicatorAvatarSpell2",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartCastWithIndicatorItem1",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartCastWithIndicatorItem2",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartCastWithIndicatorItem3",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartCastWithIndicatorItem4",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartCastWithIndicatorItem5",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartCastWithIndicatorItem6",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartCastWithIndicatorRoleBound",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartCastWithIndicatorSpell1",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartCastWithIndicatorSpell2",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartCastWithIndicatorSpell3",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartCastWithIndicatorSpell4",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartCastWithIndicatorVisionItem",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastAvatarSpell1",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastAvatarSpell2",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastItem1",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastItem2",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastItem3",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastItem4",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastItem5",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastItem6",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastRoleBound",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastSpell1",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastSpell2",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastSpell3",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastSpell4",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastVisionItem",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastWithIndicatorAvatarSpell1",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastWithIndicatorAvatarSpell2",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastWithIndicatorItem1",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastWithIndicatorItem2",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastWithIndicatorItem3",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastWithIndicatorItem4",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastWithIndicatorItem5",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastWithIndicatorItem6",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastWithIndicatorRoleBound",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastWithIndicatorSpell1",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastWithIndicatorSpell2",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastWithIndicatorSpell3",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastWithIndicatorSpell4",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSmartPlusSelfCastWithIndicatorVisionItem",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtSysMenu",
+                            "value": "[F2]"
+                        },
+                        {
+                            "name": "evtToggleMinionHealthBars",
+                            "value": ""
+                        },
+                        {
+                            "name": "evtUseItem1",
+                            "value": "[Space]"
+                        },
+                        {
+                            "name": "evtUseItem2",
+                            "value": "[Ctrl][1]"
+                        },
+                        {
+                            "name": "evtUseItem3",
+                            "value": "[Tab]"
+                        },
+                        {
+                            "name": "evtUseItem4",
+                            "value": "[Ctrl][F1]"
+                        },
+                        {
+                            "name": "evtUseItem5",
+                            "value": "[Shift][q]"
+                        },
+                        {
+                            "name": "evtUseItem6",
+                            "value": "[Alt][w]"
+                        },
+                        {
+                            "name": "evtUseItem7",
+                            "value": "[e]"
+                        },
+                        {
+                            "name": "evtUseVisionItem",
+                            "value": "[r]"
+                        }
+                    ]
+                },
+                {
+                    "name": "HUDEvents",
+                    "settings": [
+                        {
+                            "name": "evtHoldShowScoreBoard",
+                            "value": "[F2]"
+                        },
+                        {
+                            "name": "evtToggleDeathRecapShowcase",
+                            "value": "[Button 4]"
+                        },
+                        {
+                            "name": "evtToggleFPSAndLatency",
+                            "value": "[Space]"
+                        },
+                        {
+                            "name": "evtToggleMouseClip",
+                            "value": "[Ctrl][1]"
+                        },
+                        {
+                            "name": "evtTogglePlayerStats",
+                            "value": "[Tab]"
+                        }
+                    ]
+                },
+                {
+                    "name": "Quickbinds",
+                    "settings": [
+                        {
+                            "name": "evtCastAvatarSpell1smart",
+                            "value": "0"
+                        },
+                        {
+                            "name": "evtCastAvatarSpell2smart",
+                            "value": "1"
+                        },
+                        {
+                            "name": "evtCastRoleBoundsmart",
+                            "value": "0"
+                        },
+                        {
+                            "name": "evtCastSpell1smart",
+                            "value": "1"
+                        },
+                        {
+                            "name": "evtCastSpell2smart",
+                            "value": "0"
+                        },
+                        {
+                            "name": "evtCastSpell3smart",
+                            "value": "1"
+                        },
+                        {
+                            "name": "evtCastSpell4smart",
+                            "value": "0"
+                        },
+                        {
+                            "name": "evtUseItem1smart",
+                            "value": "1"
+                        },
+                        {
+                            "name": "evtUseItem2smart",
+                            "value": "0"
+                        },
+                        {
+                            "name": "evtUseItem3smart",
+                            "value": "1"
+                        },
+                        {
+                            "name": "evtUseItem4smart",
+                            "value": "0"
+                        },
+                        {
+                            "name": "evtUseItem5smart",
+                            "value": "1"
+                        },
+                        {
+                            "name": "evtUseItem6smart",
+                            "value": "0"
+                        },
+                        {
+                            "name": "evtUseVisionItemsmart",
+                            "value": "1"
+                        }
+                    ]
+                },
+                {
+                    "name": "ShopEvents",
+                    "settings": [
+                        {
+                            "name": "evtShopFocusSearch",
+                            "value": "[r],[F2]"
+                        },
+                        {
+                            "name": "evtShopSwitchTabs",
+                            "value": "[F2]"
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

@@ -1,0 +1,627 @@
+/* Inter 4.1 可變字體（字重 100–900、含光學尺寸軸），編進 exe；只有英數字，中文落到下一個字體 */
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
+  --space-1: .25rem;
+  --space-2: .5rem;
+  --space-3: .75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --gutter: clamp(1rem, 3vw, 2.5rem);
+  --content-width: 100rem;
+  --control: 2.5rem;
+  /* 頁面底部的留白：最後一列的就地編輯框（浮層，含存檔失敗的訊息）往下長不超出頁尾，貼底橫幅出現時也捲得到它的按鈕 */
+  --page-end: 7.5rem;
+  /* 對話框跟後面的頁面分開：淺色靠遮罩把頁面壓灰就夠；深色的頁面本來就接近黑、對話框又跟列同色，要更濃的遮罩、陰影與亮一階的框線 */
+  --backdrop: rgb(0 0 0 / .35);
+  --dialog-shadow: none;
+  --dialog-line: var(--line);
+  /* 浮層（選單、就地編輯框）的陰影。淺色：浮層陰影輕（unslop 第二輪，U39） */
+  --menu-shadow: 0 8px 24px rgb(0 0 0 / .08); --editor-shadow: 0 8px 24px rgb(0 0 0 / .12);
+  /* 字體：英數用編進 exe 的 Inter（大字自動用光學尺寸的 Display 字形），中文用 Windows 11 內建的思源黑體
+     （Noto Sans TC，可變字重，600 不再被假粗體）；Windows 10 沒有思源黑體就退回微軟正黑體。 */
+  --font-text: "Inter", "Noto Sans TC", "Microsoft JhengHei UI", "Microsoft JhengHei", system-ui, sans-serif;
+  --font-mono: Consolas, "Noto Sans TC", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --backdrop: rgb(0 0 0 / .62); --dialog-shadow: 0 16px 48px rgb(0 0 0 / .55); --dialog-line: var(--field-line);
+    --menu-shadow: 0 6px 20px rgb(0 0 0 / .18); --editor-shadow: 0 6px 20px rgb(0 0 0 / .28);
+  }
+}
+:root[data-theme="dark"] {
+  --backdrop: rgb(0 0 0 / .62); --dialog-shadow: 0 16px 48px rgb(0 0 0 / .55); --dialog-line: var(--field-line);
+  --menu-shadow: 0 6px 20px rgb(0 0 0 / .18); --editor-shadow: 0 6px 20px rgb(0 0 0 / .28);
+}
+
+* { box-sizing: border-box; }
+/* 有 display 的元素（例如 .field）也要能用 hidden 藏起來 */
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: .875rem/1.5 var(--font-text);
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  padding: var(--space-2) var(--space-3); cursor: pointer; min-height: var(--control);
+}
+/* 列上的主按鈕停用時用 aria-disabled（保留鍵盤焦點，見 actionsCell），看起來跟 disabled 一樣 */
+button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--muted); }
+button:disabled, button[aria-disabled="true"] { opacity: .55; cursor: default; }
+button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+button.danger { color: var(--bad); border-color: var(--bad); }
+button.danger:hover:not(:disabled) { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--panel)); }
+#dlg-ok.danger { background: var(--bad); color: var(--panel); border-color: var(--bad); }
+button.link { border: none; background: none; padding: 2px 4px; min-height: 0; color: var(--accent); text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* 輸入框的字一律用正文色與正文大小：包在 <label> 裡時不能繼承標籤的淺灰小字 */
+input, select, textarea {
+  background: var(--field); border: 1px solid var(--field-line); border-radius: 6px; padding: 8px 12px;
+  color: var(--text); font-size: 14px;
+}
+/* 單行的輸入框跟按鈕一樣高（--control），不靠內距加行高湊 */
+input:not([type=checkbox]):not([type=radio]), select { min-height: var(--control); }
+/* 焦點框疊在框線上，不要在框線外再畫一圈（兩條線貼太近） */
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: -1px; border-color: var(--focus); }
+.muted { color: var(--muted); }
+.error { color: var(--bad); }
+
+.bar {
+  display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center;
+  padding: var(--space-4) max(var(--gutter), calc((100% - var(--content-width)) / 2));
+  background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.brand { display: flex; align-items: center; gap: 8px; }
+.brand img { flex: none; }
+.restore-table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 10px 0; }
+.restore-table th, .restore-table td { padding: 7px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; white-space: pre-wrap; }
+.restore-table th:first-child { width: 26%; }
+.restore-differences { min-width: 0; }
+.chip .ico { width: 12px; height: 12px; }
+.custom-values { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; overflow-wrap: anywhere; }
+.custom-values > div { min-width: 0; }
+.custom-values > div[hidden] { display: none; }
+.custom-values dt { margin-bottom: 0; }
+.custom-values dd { margin: 0; color: var(--text); }
+/* 值最多顯示 3 行；完整內容點開編輯就看得到 */
+.cf-value { font-size: 14px; white-space: pre-wrap; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; cursor: text; min-height: 1.4em; }
+.cf-value.empty { color: var(--muted); }
+/* 卡片比較擠：每欄只顯示一行，最多 3 欄 */
+.in-card .cf-value { -webkit-line-clamp: 1; }
+.cf-foot { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-1); }
+.cf-foot button.link { padding: 0; font-size: .8125rem; text-decoration: none; }
+.cf-foot button.link:hover:not(:disabled) { text-decoration: underline; }
+.cf-foot .cf-add { color: var(--muted); }
+.cf-foot button[hidden] { display: none; }
+/* 清單列：底下只剩安靜的邀請（「＋ 欄位」「N 欄未填」）時，這一行浮在欄位下面、不佔高度（浮不浮由 fitCustomFields 標 data-float）。
+   原本它平常看不見卻照樣佔一行，內容少的列底部空一截、列高跟著亂（滑過去才出現，見 [data-quiet]）；浮起來後落在列的下內距（16px）裡，出現時一樣不動版面。
+   有「還有 N 項」這種資料連結時照常佔位。48rem 以下自訂內容底下還有操作列、只隔 12px，浮起來會壓到它，所以照常佔位 */
+.row .custom-cell { position: relative; }
+@media (width > 48rem) {
+  .row .cf-foot[data-float] { position: absolute; left: 0; top: 100%; margin-top: 0; line-height: 1.2; }
+}
+.bar h1 { font-size: 1.125rem; margin: 0; font-weight: 650; }
+#search { min-width: 0; width: 100%; min-height: var(--control); }
+.views { display: flex; gap: var(--space-1); }
+.views button { background: transparent; border-color: transparent; white-space: nowrap; }
+.views button[aria-pressed="true"] { background: var(--panel); border-color: var(--line); color: var(--accent); font-weight: 600; }
+.views, .layout { padding: var(--space-1); border-radius: .625rem; background: var(--chip); }
+.spacer { flex: 1; }
+.lock[data-unlocked="true"] { border-color: var(--warn); color: var(--warn); }
+
+#notices, #banners { padding-inline: var(--gutter); max-width: calc(var(--content-width) + 2 * var(--gutter)); margin-inline: auto; }
+.banner {
+  display: flex; gap: 10px; align-items: center; margin-top: 10px; padding: 8px 12px;
+  border: 1px solid var(--line); border-left-width: 4px; border-radius: 6px; background: var(--panel);
+}
+.banner.info { border-left-color: var(--accent); }
+.banner.warn { border-left-color: var(--warn); }
+.banner.bad { border-left-color: var(--bad); }
+.banner.ok { border-left-color: var(--ok); }
+.banner .grow { flex: 1; }
+
+main { padding: var(--space-6) var(--gutter) var(--page-end); max-width: calc(var(--content-width) + 2 * var(--gutter)); margin-inline: auto; }
+#client-line { margin: var(--space-4) 0; min-height: 1.5em; overflow-wrap: anywhere; }
+.toolbar { display: grid; grid-template-columns: auto minmax(10rem, 1fr) auto; gap: var(--space-4); align-items: center; margin-bottom: var(--space-4); }
+.layout { display: flex; gap: var(--space-1); }
+.groups { display: flex; gap: var(--space-2); flex-wrap: wrap; padding-block: var(--space-2); border-block: 1px solid var(--line); }
+.groups button { padding: var(--space-2) var(--space-3); font-size: .8125rem; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.groups button[aria-pressed="true"] { background: var(--chip); border-color: var(--muted); font-weight: 600; }
+.groups .count, .views .count { margin-left: 6px; color: var(--muted); font-size: 12px; }
+.layout button { display: inline-flex; align-items: center; justify-content: center; border-color: transparent; background: transparent; font-size: .8125rem; }
+.layout .ico { display: none; }
+.layout button[aria-pressed="true"] { background: var(--panel); border-color: var(--line); font-weight: 600; }
+/* 75rem 以上五欄：自訂內容 1.5、備註 1（原本相反）。自訂欄位常放信箱這種不能斷的長字，1440 寬時值那一格只有 126px、信箱從中間折行；備註是會換行的句子，窄一點沒關係 */
+.list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(10.5rem, 1fr) minmax(0, 1.5fr) minmax(0, 1fr) auto; gap: var(--space-2) var(--space-4); }
+.row {
+  display: grid; grid-template-columns: subgrid; grid-column: 1 / -1;
+  gap: var(--space-3) var(--space-4); align-items: start; padding: var(--space-4); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 8px;
+}
+.row.current { border-color: var(--accent); }
+.who .name { font-weight: 600; font-size: 15px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.who .sub { color: var(--muted); font-size: 13px; }
+/* 沒有空白的長暱稱、Riot ID、登入帳號：在欄內換行，不把格線欄位撐開（grid／flex 子項預設 min-width 是內容寬） */
+.row > *, .card .body > * { min-width: 0; }
+.cell-label { color: var(--muted); font-size: .75rem; margin-bottom: var(--space-1); }
+.custom-cell { overflow-wrap: anywhere; }
+.custom-fields { min-width: 0; overflow-wrap: anywhere; }
+.who .name, .who .sub, .card .name, .card .sub { overflow-wrap: anywhere; min-width: 0; }
+.drafts-note { margin: 0 0 6px; padding: 6px 10px; border-left: 4px solid var(--warn); background: var(--panel); border-radius: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.chip { font-size: 12px; padding: 0 8px; border-radius: 10px; background: var(--chip); color: var(--muted); font-weight: 500; white-space: nowrap; }
+/* 群組名稱可以長到 30 字：在欄內換行，不壓到牌位欄、不超出卡片 */
+.chip.group { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.chip.account-lock-chip { white-space: normal; overflow-wrap: anywhere; max-width: 100%; text-align: left; }
+.chip.cur { background: var(--accent); color: var(--accent-text); }
+.chip.warn { color: var(--warn); }
+.chip.bad { color: var(--bad); }
+button.link.status-summary { padding: 0; color: var(--muted); font-size: 13px; text-decoration: none; text-align: left; }
+button.link.status-summary:hover { color: var(--accent); text-decoration: underline; }
+button.link.status-summary.failed { color: var(--bad); }
+.status-list { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; }
+.status-list dt { color: var(--muted); }
+.status-list dd { margin: 0; font-variant-numeric: tabular-nums; }
+#dlg-body .err { color: var(--bad); }
+/* 星號的點擊範圍用內距撐大（原本 20×23px），再用負邊界抵掉，圖示的位置不變 */
+.pin { border: none; background: none; min-height: 0; padding: var(--space-2); margin: calc(-1 * var(--space-2)) -6px; font-size: 15px; color: var(--muted); }
+.pin[aria-pressed="true"] { color: var(--warn); }
+.rank { display: flex; flex-direction: column; gap: 2px; }
+.rank .label { font-size: 12px; color: var(--muted); }
+.rank .value { font-weight: 600; font-size: 15px; }
+.rank .solo { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rank .value, .rank .label { white-space: nowrap; }
+.crest { flex: none; object-fit: contain; vertical-align: middle; }
+.crest.sm { width: 14px; height: 11px; margin-right: 3px; vertical-align: -1px; }
+.crest.lg { width: 30px; height: 23px; }
+.crest.xl { width: 34px; height: 26px; margin-right: 8px; vertical-align: -3px; }
+.crest.unknown { opacity: .4; }
+.rank .sub, .card .sub { color: var(--muted); font-size: 12px; }
+.met { color: var(--ok); }
+.row .err, .card .err { font-size: 12px; color: var(--bad); }
+button.link.subtle { color: var(--muted); text-decoration: none; font-size: 12px; padding: 0; text-align: left; }
+button.link.subtle:hover:not(:disabled) { color: var(--accent); text-decoration: underline; }
+.pbar { height: 4px; border-radius: 2px; background: var(--chip); overflow: hidden; margin-top: 3px; max-width: 200px; }
+.pbar i { display: block; height: 100%; background: var(--accent); }
+.pbar.done i { background: var(--ok); }
+.ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.icon-btn { display: inline-flex; gap: var(--space-2); align-items: center; justify-content: center; min-width: var(--control); min-height: var(--control); padding: var(--space-2);
+  text-decoration: none; color: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); white-space: nowrap; }
+a.icon-btn:hover { border-color: var(--muted); }
+.icon-btn.tiny { min-width: 24px; min-height: 24px; padding: 2px; border: none; background: none; color: var(--muted); vertical-align: middle; }
+.icon-btn.tiny:hover:not(:disabled) { color: var(--accent); }
+.notes { font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; cursor: text; min-height: 1.4em; }
+.notes.empty { color: var(--muted); }
+.actions { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; align-items: center; }
+.actions .menu > button { display: inline-flex; align-items: center; gap: var(--space-1); }
+.actions .primary { min-width: 72px; white-space: nowrap; }
+.actions .menu > button { white-space: nowrap; }
+
+/* 卡片檢視 */
+.list.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(22rem, 100%), 1fr)); gap: var(--space-4); }
+.card { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.card.current { border-color: var(--accent); }
+.card .band { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-radius: 9px 9px 0 0;
+  background: color-mix(in srgb, var(--tier) 22%, var(--panel)); border-bottom: 3px solid var(--tier); }
+.card .tier { font-size: 20px; font-weight: 700; display: flex; align-items: center; }
+.card .lp { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+/* 本季勝敗：列上接在單雙、彈性後面；卡片放在 LP 下面一行 */
+.rank .record, .card .record { font-size: 12px; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.card .lp .record { display: block; }
+.card .body { padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); flex: 1; }
+.card .notes-section { margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.card .body > .custom-fields { margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.card .name { font-weight: 600; font-size: 15px; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.card .chips { display: flex; gap: 4px; flex-wrap: wrap; }
+.card .chips:empty { display: none; }
+.card .pbar { max-width: none; }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.kpi { display: flex; flex-direction: column; align-items: flex-start; gap: 0; min-height: 0; padding: 4px 6px; border: none; border-radius: 6px; background: var(--chip); text-align: left; }
+.kpi .label { font-size: 12px; color: var(--muted); }
+.kpi .kv { font-weight: 600; font-variant-numeric: tabular-nums; }
+.card .foot { padding: var(--space-3) var(--space-4); border-top: 1px solid var(--line); }
+.card .foot .actions { justify-content: flex-start; }
+.card .foot .lbl { display: none; }
+.editor { display: flex; flex-direction: column; gap: 4px; }
+.editor .line { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+.editor textarea { width: 100%; min-height: 70px; resize: vertical; }
+/* 自訂欄位多半是一行：編輯框矮一點 */
+.cf-editor textarea { min-height: 2.4em; }
+.editor input[type=number] { width: 70px; }
+.saved { color: var(--ok); font-size: 12px; }
+
+.menu { position: relative; }
+.menu-list {
+  position: fixed; z-index: 10; width: min(16rem, calc(100vw - 1rem)); padding: var(--space-2); margin: 0;
+  overflow-y: auto; overscroll-behavior: contain;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--menu-shadow);
+  display: flex; flex-direction: column;
+}
+.menu-list > * { flex-shrink: 0; }
+.menu-list button { border: none; text-align: left; border-radius: 4px; padding: var(--space-2) var(--space-3); }
+.menu-list button:hover:not(:disabled), .menu-list button:focus-visible { background: var(--chip); }
+.menu-list .menu-head { padding: var(--space-2) var(--space-3) var(--space-1); font-size: .75rem; font-weight: 600; color: var(--muted); }
+.menu-list .menu-note { padding: 0 var(--space-3) var(--space-1); font-size: .75rem; color: var(--muted); }
+.menu-list hr { border: none; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }
+.menu-list .danger { color: var(--bad); }
+
+.empty-state { text-align: center; padding: 40px 0; color: var(--muted); }
+.empty-actions { display: flex; justify-content: center; gap: var(--space-2); margin-top: var(--space-4); }
+/* 開啟連結失效頁（api.rs 的 bootstrap）的標題：沒有這條會是瀏覽器預設的 21px／700 */
+.empty-state h2 { margin: 0 0 var(--space-2); font-size: 1.125rem; font-weight: 500; color: var(--text); }
+/* 橫幅裡的帳號名：字重照 U27 只用 400／500（strong 的預設是 700） */
+.banner strong { font-weight: 500; }
+.toast {
+  /* popover 的預設樣式是置中、有框：改回底部提示 */
+  inset: auto auto 16px 50%; margin: 0; border: 0;
+  position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 20;
+  background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 6px; max-width: 90vw;
+  cursor: pointer; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+dialog { border: 1px solid var(--dialog-line); border-radius: .75rem; background: var(--panel); color: var(--text); padding: var(--space-6); width: min(36rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: hidden; box-shadow: var(--dialog-shadow); }
+/* ::backdrop 從對話框繼承變數；不繼承的舊瀏覽器用 var() 裡的後備值（淺色那組） */
+dialog::backdrop { background: var(--backdrop, rgb(0 0 0 / .35)); }
+dialog h2 { margin: 0 0 var(--space-6); font-size: 1.125rem; font-weight: 650; }
+.field { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-4); }
+.field label { font-size: 13px; font-weight: 600; color: var(--text); }
+/* 標籤在上、輸入框占滿整行（跟一般網站的表單一樣） */
+.field > label:not(.check) { display: flex; flex-direction: column; gap: 6px; }
+.field > label:not(.check) > input, .field > label:not(.check) > select, .field > label:not(.check) > .pw-wrap { width: 100%; }
+.pw-wrap { display: grid; grid-template-columns: minmax(0, 1fr) auto; background: var(--field); border: 1px solid var(--field-line); border-radius: 6px; }
+.pw-wrap:focus-within { border-color: var(--focus); outline: 2px solid var(--focus); outline-offset: -1px; }
+.pw-wrap input { min-width: 0; width: 100%; border: none; background: transparent; }
+.pw-wrap input:focus-visible { outline: none; }
+.pw-toggle { border: none; background: transparent; }
+.history-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: var(--space-3); }
+.history-links a { justify-content: flex-start; white-space: normal; }
+details.optional { margin: 4px 0 10px; }
+details.optional > summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+.field .hint { font-size: 12.5px; line-height: 1.5; color: var(--muted); font-weight: 400; }
+.backups li input.grow { flex: 1; }
+.dlg-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--line); }
+#dlg-body textarea { width: 100%; min-height: 140px; font-family: var(--font-mono); font-size: 13px; }
+#dlg-body ol.steps { margin: 4px 0 8px; padding-left: 1.5em; }
+table.preview { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+table.preview th, table.preview td { border-bottom: 1px solid var(--line); padding: 3px 6px; text-align: left; }
+.backups { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.backups li { display: flex; gap: 8px; align-items: center; }
+.backups li .grow { flex: 1; }
+/* 對話框的骨架：標題與動作列固定，只捲中間（#dlg-body）。原本整個框一起捲，設定、手動建立、匯入預覽捲下去標題和按鈕都不見。
+   只在 [open] 時改 display：關著的 <dialog> 靠瀏覽器預設的 display: none 藏起來 */
+dialog[open] { display: flex; flex-direction: column; }
+#dlg-form { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+#dlg-form > * { flex: none; }
+/* 捲動區往外鋪到框邊（負邊界＋同樣大的內距）：捲軸貼著框邊，靠邊的按鈕焦點框不被裁掉。
+   背景兩層：捲動區上緣的一條線（跟動作列上面那條一樣寬），和一塊跟著內容走、蓋住它的底色。沒捲的時候線被蓋著，
+   一捲下去就露出來，看得出上面還有內容 */
+#dlg-body {
+  flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-6)); padding: var(--space-1) var(--space-6);
+  background: linear-gradient(var(--panel), var(--panel)) top / 100% 2px no-repeat local,
+    linear-gradient(var(--line), var(--line)) top / calc(100% - 2 * var(--space-6)) 1px no-repeat scroll;
+}
+/* 內容長到要捲時，瀏覽器讓捲動區本身能拿焦點。開框時 formDialog 會把焦點移到第一個控制項，平常焦點不會停在這裡；
+   萬一真的落在捲動區（例如 Shift+Tab 退回來），焦點框要看得到：它貼著框邊，往內縮才不會被框邊裁掉，不能用 outline: none 藏起來
+   （藏起來的結果是畫面上看不到焦點，鍵盤使用者不知道自己在哪） */
+#dlg-body:focus-visible { outline-offset: -2px; }
+/* 捲動區自成一塊，裡面頭尾的邊界不再跟標題、動作列的間距合併：歸零，短對話框的高度跟原本一樣 */
+#dlg-body > :first-child { margin-top: 0; }
+#dlg-body > :last-child { margin-bottom: 0; }
+#dlg-error { margin: var(--space-4) 0 0; }
+/* 字重只用 400／500（U27）：小標與表頭不吃瀏覽器預設的粗體 */
+dialog h3 { margin: var(--space-6) 0 var(--space-2); font-size: 1rem; line-height: 1.5; font-weight: 500; }
+dialog h3 + p { margin-top: 0; }
+table.preview th, .restore-table th { font-weight: 500; }
+/* 清單後面接著欄位（設定頁「還沒存過」下面的「設定檔位置」）：隔開，不然像同一段 */
+.backups + .field { margin-top: var(--space-4); }
+dialog .about { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+dialog .about a { color: var(--accent); }
+/* 帳號狀態：有說明的那一列（造型怎麼算）收在提示裡，名稱加虛線底線看得出滑過去有東西 */
+.status-list dt[title] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+/* 匯入：唯一有表格的對話框，放寬 */
+dialog.wide { width: min(52rem, calc(100vw - 2rem)); }
+/* 預覽表只有最後一欄（結果，是一句話）折行；其他欄不折（暱稱原本兩個字就折、登入帳號從連字號斷開），
+   暱稱、登入帳號、Riot ID 太長的截斷（完整的值在提示裡）。窄視窗七欄放不下時表格自己橫向捲，不把整個框撐寬 */
+#dlg-body .table-scroll { overflow-x: auto; }
+table.preview th, table.preview td { white-space: nowrap; }
+/* 11rem×3 欄＋結果至少 7rem：三欄都截到最長、框裡又有直向捲軸時，寬版（52rem）的框仍然放得下，不出現橫向捲軸 */
+table.preview td:last-child { white-space: normal; min-width: 7rem; }
+table.preview .nw { max-width: 11rem; overflow: hidden; text-overflow: ellipsis; }
+
+/* 清單與卡片的操作鈕都只有圖示（名稱在提示與 aria-label）。原本清單在 90rem 以上多帶「帳號／密碼／更多」的字，操作欄因此寬到 471px，備註只剩 162px */
+.actions .menu-label { display: none; }
+.actions .menu > button { min-width: var(--control); justify-content: center; padding-inline: var(--space-2); }
+@media (width < 75rem) {
+  .list:not(.cards) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .row { grid-template-areas: "who rank" "custom notes" "actions actions"; row-gap: var(--space-4); }
+  .row > .who { grid-area: who; }
+  .row > .rank { grid-area: rank; }
+  .row > .notes-section { grid-area: notes; }
+  .row > .custom-cell { grid-area: custom; }
+  .row > .actions { grid-area: actions; justify-content: flex-start; border-top: 1px solid var(--line); padding-top: var(--space-3); }
+  /* 沒有補充資料的列（data-plain，見 app.js isPlain）：第二排只有看不見的邀請，整排收掉；新增入口在「更多」選單 */
+  .row[data-plain] { grid-template-areas: "who rank" "actions actions"; }
+  .row[data-plain] > .custom-cell, .row[data-plain] > .notes-section { display: none; }
+}
+@media (max-width: 48rem) {
+  .bar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
+  .bar .brand { grid-column: 1 / 3; grid-row: 1; }
+  .bar #lock { grid-column: 2 / 4; grid-row: 1; justify-self: end; }
+  .bar #add { grid-column: 1; grid-row: 2; }
+  .bar #import { grid-column: 2; grid-row: 2; }
+  .bar #settings { grid-column: 3; grid-row: 2; }
+  .bar .spacer { display: none; }
+  .toolbar { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3); }
+  .toolbar #search { grid-column: 1 / -1; grid-row: 2; }
+  .views button { padding-inline: var(--space-2); }
+  .banner { flex-wrap: wrap; }
+  .backups li { flex-wrap: wrap; }
+  .status-list { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+  .status-list dd { overflow-wrap: anywhere; }
+  input, select, textarea { font-size: 1rem; min-height: var(--control); }
+}
+@media (max-width: 36rem) {
+  .bar { padding-block: var(--space-3); }
+  main { padding-block: var(--space-3) var(--page-end); }
+  .toolbar { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); margin-bottom: var(--space-3); }
+  .toolbar .views { grid-column: 1 / -1; justify-content: space-between; }
+  .toolbar #search { grid-column: 1; grid-row: 2; }
+  .toolbar .layout { grid-column: 2; grid-row: 2; }
+  .layout .ico { display: block; }
+  .layout .layout-label { display: none; }
+  .layout button { min-width: 2.25rem; }
+  .views button, .layout button { min-height: 2.25rem; padding: var(--space-1) var(--space-2); }
+  .groups button { min-height: 2rem; padding: var(--space-1) var(--space-2); }
+  #client-line { margin-block: var(--space-3); font-size: .8125rem; }
+  .list:not(.cards) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .row { padding: var(--space-3); row-gap: var(--space-3); grid-template-areas: "who who" "rank rank" "custom custom" "notes notes" "actions actions"; }
+  /* 手機：自訂內容與備註上下排，各佔整列寬（並排時備註只剩約 150px，值也碎成好幾行；Astra 檢視 U40 的建議） */
+  .row[data-plain] { grid-template-areas: "who who" "rank rank" "actions actions"; }
+  .actions { gap: var(--space-1); }
+  .actions .primary { flex: 1 1 auto; min-width: max-content; min-height: 2.25rem; padding-inline: var(--space-2); }
+  .actions .icon-btn, .actions .menu > button { min-width: 2.25rem; min-height: 2.25rem; padding: var(--space-1) var(--space-2); }
+  .card .foot { padding: var(--space-3); }
+}
+@media (max-width: 23rem) {
+  .bar .brand { font-size: 1rem; }
+}
+
+/* ===== unslop 收斂（2026-11-10）：圖示、字重、格線與圓角、切換鈕 ===== */
+/* icons：同一套線條圖示，stroke 1.5 */
+.ico { stroke-width: 1.5; }
+.pin .ico { width: 16px; height: 16px; vertical-align: -3px; }
+.pin[aria-pressed="true"] .ico { fill: currentColor; }
+#add { display: inline-flex; align-items: center; gap: var(--space-2); }
+.notes .ico, .cf-add .ico, .met .ico { width: 14px; height: 14px; vertical-align: -2px; margin-right: 4px; }
+/* weight：層級靠字級和顏色，字重只用 400／500 */
+.bar h1, dialog h2 { font-weight: 500; }
+.who .name, .card .name { font-weight: 500; font-size: 16px; }
+.rank .value { font-weight: 500; font-size: 16px; }
+.card .tier, .card .lp, .kpi .kv { font-weight: 500; }
+.views button[aria-pressed="true"], .layout button[aria-pressed="true"], .groups button[aria-pressed="true"] { font-weight: 500; }
+.field label, .menu-list .menu-head, .chip { font-weight: 400; }
+.custom-values dd, .notes { font-weight: 400; }
+.field .hint { font-size: 12px; }
+/* grid：間距落在 4 的倍數，圓角三級（標籤 4、控制項 8、卡片 12），內外圓角對得上 */
+button, input, select, textarea,
+.icon-btn, .pw-wrap { border-radius: 8px; }
+.chip { border-radius: 4px; }
+.row, .card, .views, .layout, .menu-list { border-radius: 12px; }
+.card .band { border-radius: 11px 11px 0 0; border-bottom-width: 4px; }
+.menu-list button { border-radius: 4px; }
+.banner { gap: 12px; margin-top: 12px; padding: 8px 12px; border-radius: 8px; }
+.drafts-note { margin: 0 0 8px; padding: 8px 12px; border-radius: 8px; }
+.kpis { gap: 8px; }
+.kpi { padding: 4px 8px; }
+.who .name { gap: 4px; }
+.rank .solo, .field > label:not(.check) { gap: 8px; }
+.groups .count, .views .count { margin-left: 8px; }
+.pbar { margin-top: 4px; }
+.toast { padding: 8px 16px; border-radius: 8px; }
+.restore-table { margin: 12px 0; }
+.restore-table th, .restore-table td { padding: 8px; }
+.backups { gap: 8px; }
+.editor textarea { min-height: 72px; }
+.editor input[type=number] { width: 72px; }
+details.optional { margin: 4px 0 12px; }
+/* toggles：兩組切換的選取狀態一致（凸起的面板＋正文色，不另外上強調色） */
+.views button[aria-pressed="true"] { color: var(--text); }
+/* 強調色三層：實心只給頂部「新增帳號」；每列主動作藍字藍框；工具鈕細框；「LoL 已開啟」是狀態，安靜的文字鈕（仍可點） */
+.actions .primary { background: transparent; color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.actions .primary:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--accent) 10%, transparent); border-color: var(--accent); }
+.actions .primary.status { color: var(--muted); border-color: transparent; min-width: 0; }
+.actions .primary.status:hover:not([aria-disabled="true"]) { color: var(--text); background: none; border-color: var(--line); }
+.chip.cur { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+/* 卡片數字：一行「標籤 數字」，四欄等分讓每張卡同一項對齊；數字太長的那欄撐開自己、不換行 */
+.kpis { grid-template-columns: repeat(4, minmax(max-content, 1fr)); }
+.kpi { flex-direction: row; align-items: baseline; gap: 4px; padding: 0; background: none; white-space: nowrap; }
+.kpi .kv { color: var(--text); }
+.kpi:hover .kv { color: var(--accent); }
+/* 很窄的手機（320px）塞不下四欄七位數藍粉：改兩欄兩列，仍然不換行、不溢出 */
+@media (max-width: 23rem) { .kpis { grid-template-columns: repeat(2, minmax(max-content, 1fr)); } }
+.pair-code { font-size: 1.5rem; font-weight: 500; letter-spacing: .15em; margin: 0 .5rem; font-variant-numeric: tabular-nums; }
+
+/* ===== 操作欄的固定槽位（2026-11-12 挑剔使用者檢視）=====
+   每列同樣五個槽位：主按鈕固定寬，沒有的按鈕留一個一樣寬的隱形複本。同一顆按鈕在每列都在同一條垂直線上，
+   操作欄寬度也不因某一列的按鈕變了而改變，整張表的欄位不跟著挪。卡片各自獨立，空位藏掉 */
+.slot-empty { visibility: hidden; pointer-events: none; }
+.card .actions .slot-empty { display: none; }
+/* 48rem 以下操作鈕換到列的下一行、靠左排，各列不在同一欄裡比對：空槽位只會在按鈕之間留洞（48–64rem 操作留在第一行右邊，槽位照留） */
+@media (max-width: 48rem) { .row .actions .slot-empty { display: none; } }
+.actions span.primary { display: inline-block; min-height: var(--control); }
+/* 7rem 放得下六個中文字的標籤（設定快速登入、更新快速登入）；進行中的步驟寫在橫幅與提示裡，列上只放短標籤 */
+.list:not(.cards) .actions .primary { width: 7rem; min-width: 0; }
+/* 複製鈕：標籤與「已複製」疊在同一格，寬度取兩者較寬；複製後只切 class，按鈕寬度不變 */
+.copy-label { display: inline-grid; }
+.copy-label > * { grid-area: 1 / 1; justify-self: center; }
+.copy-label > .done { visibility: hidden; }
+.copied .copy-label > :first-child { visibility: hidden; }
+.copied .copy-label > .done { visibility: visible; }
+.ico-done, .copied > .ico:not(.ico-done) { display: none; }
+.copied > .ico-done { display: block; }
+.copied { color: var(--ok); }
+.copy-btn { display: inline-flex; align-items: center; gap: var(--space-2); }
+
+/* 切帳的橫幅（進行中、等你登入、失敗、取消）固定在視窗底部：出現、消失都不推動清單（原本插在清單上方，每次切帳整頁下推 70px 再拉回）。
+   常駐的提示（斷線、新版、備份失敗）留在清單上方的 #notices：沒有關閉鈕、一出現就久留，浮在清單上會一直蓋住內容。
+   --dock-h 是橫幅現在的高度（toast、選單、捲動對齊用）；body 底下的留白是 --dock-reserve，捲到最底時橫幅消失不立刻收（見 app.js trackDockHeight） */
+#banners {
+  position: fixed; inset-inline: 0; bottom: 0; z-index: 15;
+  display: flex; flex-direction: column; gap: var(--space-2);
+  padding: 0 var(--gutter) var(--space-4); pointer-events: none;
+}
+/* 沒內容時不能 display: none：aria-live 區域跟內容同時出現，讀屏常常不念 */
+#banners:empty { padding: 0; }
+/* 橫幅背後鋪頁面底色：被蓋住的列不從橫幅上下露出半行字，往上淡出。用偽元素、往上多出的那段不算進 #banners 的高度
+   （--dock-h、底部留白、toast 與選單的底邊都從它的 offsetHeight 來）。淡出只有 --space-2 高：選單的底邊、鍵盤捲到的控制項
+   都跟橫幅上緣留這麼多（positionMenu 的 edge、scroll-padding-bottom），再高就會蓋到它們。
+   pointer-events: auto：底色蓋住的列看不見，也不該點得到 */
+#banners::before {
+  content: ""; position: absolute; inset: calc(-1 * var(--space-2)) 0 0 0; z-index: -1; pointer-events: auto;
+  background: linear-gradient(to bottom, transparent, var(--bg) var(--space-2));
+}
+.countdown { white-space: nowrap; }
+#banners:empty::before { display: none; }
+#banners .banner { margin: 0; pointer-events: auto; box-shadow: 0 6px 20px rgb(0 0 0 / .28); }
+/* 底部橫幅原本跟清單的卡片同一個底色、同一種按鈕，浮在最後一列上看起來像多一張卡（作者 2026-11-16）：
+   整條依種類帶一層顏色、外框也跟著上色，裡面的按鈕用同色邊，一眼看得出是狀態列不是帳號 */
+#banners .banner.info { --tone: var(--accent); }
+#banners .banner.warn { --tone: var(--warn); }
+#banners .banner.bad { --tone: var(--bad); }
+#banners .banner.ok { --tone: var(--ok); }
+#banners .banner {
+  background: color-mix(in srgb, var(--tone, var(--line)) 14%, var(--panel));
+  border-color: color-mix(in srgb, var(--tone, var(--line)) 45%, var(--panel));
+  border-left-color: var(--tone, var(--line));
+}
+#banners .banner button:not(.danger) { border-color: color-mix(in srgb, var(--tone, var(--line)) 55%, var(--panel)); background: transparent; }
+body { padding-bottom: var(--dock-reserve, 0px); }
+/* 捲軸一直在：橫幅的留白讓頁面剛好變得要捲時，整張表不會因為冒出捲軸而橫移。用 overflow-y: scroll 而不是 scrollbar-gutter：
+   後者在不用捲時留一條空白，頁首的底色與底線在右邊斷掉；前者是一條停用的捲軸軌道，看起來是視窗的一部分（浮動捲軸的系統兩者都不佔位）。
+   scroll-padding：鍵盤移動焦點時不停在橫幅底下 */
+html { overflow-y: scroll; scroll-padding-bottom: calc(var(--dock-h, 0px) + var(--space-2)); }
+/* 列不當捲動錨點：重排時有焦點的列不搬（見 placeChildren），瀏覽器會錨在它身上把整頁捲走，其他列跟著橫掃。
+   不錨定的話捲動位置不變，每列只移自己的距離 */
+#list > li { overflow-anchor: none; }
+.toast { inset: auto auto calc(16px + var(--dock-h, 0px)) 50%; bottom: calc(16px + var(--dock-h, 0px)); }
+
+/* ===== 折行只發生在整組之間（2026-11-15 挑剔使用者檢視）=====
+   .nb：一組不斷行的字（「藍粉 1,234,567」、更新時間＋重新整理圖示），放不下時整組換到下一行（見 app.js 的 dotted） */
+.nb { white-space: nowrap; }
+/* 星號＋名稱一組：名稱長到折行時，星號留在第一行左邊、名稱在它右邊折 */
+.name .title { display: flex; align-items: flex-start; gap: var(--space-1); min-width: 0; }
+.card .name .title { gap: var(--space-2); }
+.name .nick { min-width: 0; overflow-wrap: anywhere; }
+.name .pin { flex: none; }
+/* 清單的標記自成一組，跟在名稱後面或整組換到下一行 */
+.who .name .chips { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; min-width: 0; }
+/* 鎖定標記是按鈕（點了改原因）：蓋掉按鈕的框與 40px 的最小高度，跟其他標記同高 */
+.chip.account-lock-chip { min-height: 0; border: 0; display: inline-flex; align-items: center; gap: var(--space-1); }
+.chip.account-lock-chip:hover:not(:disabled) { text-decoration: underline; }
+
+/* ===== 就地編輯浮在原位上（2026-11-15 挑剔使用者檢視）=====
+   原本編輯框佔版面：點備註那一列從 141px 變 222px（自訂欄位到 262px），下面所有列一起下移。
+   現在原內容留著當隱形的佔位（.ghost，見 app.js 的 editingCell），編輯框絕對定位浮在它上面、可以比那一格寬；
+   開始、取消、儲存都不動版面。寬版的備註與目標，往左的位移讓文字框裡的字跟原本那行字的左緣對齊（框線 1＋內距 8＋文字框的框線 1 與內距 10）；
+   上緣從那一格的頂端開始，不往上蓋住欄位名稱（空的欄位只剩名稱看得出在改哪一欄）與牌位那一行 */
+.editing { position: relative; display: flex; flex-direction: column; }
+.editing > .ghost { visibility: hidden; }
+.editing > .editor {
+  position: absolute; z-index: 5; top: 0; left: -20px;
+  width: max(100% + 40px, min(22rem, 100vw - 2 * var(--gutter) - 2rem));
+  padding: var(--space-2); background: var(--panel); border: 1px solid var(--field-line); border-radius: 12px;
+  box-shadow: var(--editor-shadow);
+}
+.editing > .editor .muted { font-size: 12px; }
+/* 沒有原內容可留（還沒有彈性目標）：錨點不佔高度，也把外層 flex 的間距抵掉，前後的東西一動也不動 */
+.editing[data-bare] { height: 0; }
+.rank > .editing[data-bare] { margin-top: -2px; }
+.card .body > .editing[data-bare] { margin-top: calc(-1 * var(--space-2)); }
+/* 備註在清單的最右邊（操作欄之前）：編輯框靠右對齊、往左長，停在欄距裡（欄距 16px），不壓到同一列的主按鈕 */
+.row > .notes-section .editing > .editor { left: auto; right: -12px; }
+/* 卡片：編輯框留在卡片裡 */
+.card .editing > .editor { left: -12px; width: calc(100% + 24px); }
+/* 窄版（列改成上下疊、兩欄）：左欄的往右長、右欄的往左長，都不超出那一列 */
+@media (width < 75rem) {
+  .row .editing > .editor { left: -12px; width: max(100% + 24px, min(22rem, 100vw - 2 * var(--gutter) - 2rem)); }
+  .row > .notes-section .editing > .editor, .row > .rank .editing > .editor { left: auto; right: -12px; }
+}
+@media (max-width: 36rem) {
+  .row > .rank .editing > .editor { left: -12px; right: auto; }
+}
+
+/* ===== 清單密度與空值（2026-11-16 挑剔使用者檢視第二輪）=====
+   量到：1440×900 一屏只看得到 4 筆，每列 141px 是被上下疊的自訂欄位撐高的；每列重複「設定目標」「＋ 備註」「用途 —」「＋ 欄位」；
+   「尚未取得」跟真的牌位一樣大。這一區：自訂欄位的名稱與值排同一行、沒有資料的畫小畫淡、空的邀請平常不畫 */
+/* 自訂欄位：名稱與值同一行，名稱那一欄各列對齊（subgrid）；名稱太長自己折行，不吃掉值的寬度。
+   編輯框（浮層）從值那一行的下面開始：名稱在值的左邊，從頂端開始會整個蓋住它，看不出在改哪一欄 */
+.custom-values .editing > .editor { top: calc(100% + 2px); }
+/* 編輯框的寬度與位置以整個欄位那一行（名稱＋值）為準，不是只有值那一欄：卡片與窄版裡值那一欄很窄 */
+.custom-values > .cf { position: relative; }
+.custom-values dd.editing { position: static; }
+.custom-values { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 2px var(--space-2); }
+/* 清單的名稱軌最多 5rem（U40）：欄位名稱長時值那一欄不被擠窄；卡片照舊最多 45% */
+.row .custom-values { grid-template-columns: fit-content(5rem) minmax(0, 1fr); }
+.custom-values > .cf { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: baseline; }
+/* 名稱折行時兩行平均分（「常用英雄與位置」在 5rem 裡原本剩一個「置」單獨一行） */
+.custom-values dt { margin: 0; text-wrap: balance; }
+/* 值是網址或信箱地址時旁邊的「開啟」「複製」（U42）：緊貼在值後面，高度不超過一行字，列不會因為它變高 */
+.custom-values dd.has-act { display: flex; align-items: flex-start; gap: 2px; }
+.custom-values dd.has-act > .cf-value { min-width: 0; }
+.icon-btn.tiny.cf-act { min-width: 24px; min-height: 0; height: 20px; padding: 0 4px; }
+/* 按下去游標還在按鈕上：tiny 的 hover 藍字比 .copied 具體，不壓過的話打勾會是藍的 */
+.icon-btn.tiny.cf-act.copied, .icon-btn.tiny.cf-act.copied:hover { color: var(--ok); }
+/* 沒有資料的不比資料大聲：還沒讀到牌位、未定級寫小字；卡片沒有牌位時色帶收成一條細線 */
+.rank .value[data-none] { font-size: 13px; font-weight: 400; color: var(--muted); }
+.card .band[data-none] { padding-block: var(--space-2); background: none; border-bottom: 1px solid var(--line); }
+.card .band[data-none] .tier { font-size: 13px; font-weight: 400; color: var(--muted); }
+/* 空的邀請（設定目標、＋ 備註、N 欄未填、＋ 欄位）平常不畫，滑到那一列或焦點在裡面才出現。
+   用 opacity 不用 visibility：位置照留、出現時不動版面，而且仍然可以聚焦——Tab 走得到（一聚焦那一列就 :focus-within、整組出現），
+   從對話框回來瀏覽器也還原得了焦點，讀屏照樣找得到。看不見時滑鼠點不到：游標在它上面就是滑到那一列，它已經出現了。
+   只在有游標可以滑的裝置這樣做，觸控螢幕常駐 */
+/* 「N 欄未填」是邀請，跟「＋ 欄位」同一種安靜的顏色（「還有 N 項」是資料，照舊是連結色） */
+.cf-foot .cf-more[data-quiet] { color: var(--muted); }
+@media (hover: hover) {
+  .row:not(:hover):not(:focus-within) [data-quiet], .card:not(:hover):not(:focus-within) [data-quiet] { opacity: 0; }
+}
+/* 中等寬度（48–75rem）：操作留在第一行右邊，自訂內容與備註在第二行（備註跨兩格）。原本 64rem 以下整排操作獨立一行，1024 寬每列 307px；
+   64–75rem 原本也是五欄，備註與自訂內容都擠到 120–180px；75rem（1200px）以上維持五欄 */
+@media (width > 48rem) and (width < 75rem) {
+  .list:not(.cards) { grid-template-columns: minmax(0, 1.2fr) minmax(12rem, .8fr) auto; }
+  .row { grid-template-areas: "who rank actions" "custom notes notes"; row-gap: var(--space-3); }
+  .row[data-plain] { grid-template-areas: "who rank actions"; }
+  .row > .actions { border-top: 0; padding-top: 0; justify-content: flex-end; }
+}
+/* 「LoL 已開啟」可以按（叫出 LoL 視窗）：照舊是安靜的灰字，但給一圈跟旁邊工具鈕一樣的細框，看得出是按鈕；
+   切帳中不能按時才沒有框（調整 U28：原本靜止時沒有框，像不能按的標籤） */
+.actions .primary.status { border-color: var(--line); }
+.actions .primary.status:hover:not([aria-disabled="true"]) { border-color: var(--muted); }
+.actions .primary.status[aria-disabled="true"] { border-color: transparent; }
+/* 清單的標記：比那一格寬的長標記（「11/15 讀到聊天限制（剩 5 場）」）在格子裡折行，不超出基本資料那一格 */
+.who .chips .chip { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+/* 封存的帳號淡一階（名稱用次要文字色）：跟使用中的分得出來 */
+#list > li[data-shelved] .nick { color: var(--muted); }
+
+/* ===== unslop 第二輪（U39）：深色的次要按鈕亮一階加上緣高光（顏色在 :root 的 --raised、--raised-edge）=====
+   範圍是頁首的工具鈕與每列操作欄的直屬工具鈕（含 <a> 的戰績連結與「更多」本身）；「更多」展開的選單項目在 .menu-list 裡，不算。
+   實心「新增帳號」與每列藍字藍框的主動作（U28）不動 */
+.bar button:not(.primary), .actions > button:not(.primary), .actions > .icon-btn:not(.tiny), .actions > .menu > button {
+  background: var(--raised); box-shadow: var(--raised-edge);
+}
+
+/* 遊戲設定的提醒有三顆按鈕：窄畫面按鈕換到下一行，不把文字擠成一直條 */
+@media (max-width: 40rem) { #banners .banner[data-dock="settings"] .grow { flex-basis: 100%; } }
+
+/* 遊戲設定的差異：設定名稱（下面一行是 LoL 的原名）、現在的值、存的值 */
+.settings-diff { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .875rem; }
+.settings-diff th, .settings-diff td { padding: var(--space-2) var(--space-2) var(--space-2) 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: 400; overflow-wrap: anywhere; }
+.settings-diff thead th { color: var(--muted); font-size: .75rem; }
+.settings-diff thead th:first-child { width: 50%; }
+.settings-diff th .muted { display: block; font-size: .75rem; }
