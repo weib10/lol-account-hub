@@ -109,7 +109,7 @@ impl H {
     }
 
     fn serve_secret(&self) -> String {
-        self.app.serve_secret().unwrap_or_default()
+        self.app.serve_secret().to_string()
     }
 
     /// 經 Tailscale Serve 與本機代理轉進來的請求（serve 會加的標頭，以及代理補上的密鑰）

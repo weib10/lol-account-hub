@@ -19,9 +19,17 @@ pub fn safe_puuid(puuid: &str) -> bool {
     (1..=128).contains(&n) && puuid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// 把已通過 `safe_puuid` 的識別碼放進 URL 路徑。字元集本身不必再跳脫，仍集中在這裡免得呼叫端漏掉
+/// 把 puuid 放進 URL 路徑。RFC 3986 的 unreserved 字元原樣保留；已通過 `safe_puuid` 的識別碼會原樣通過
 pub fn encode_puuid(puuid: &str) -> String {
-    puuid.bytes().map(|b| format!("%{b:02X}")).collect()
+    let mut out = String::with_capacity(puuid.len());
+    for b in puuid.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// 同一個帳號的兩次同步重疊時（賽後同步、手動同步、切帳後同步），先開始的那次可能最後才寫，把舊的值蓋回去（併發 C7）。
@@ -498,6 +506,13 @@ mod tests {
         assert!(!lags_behind(&saved, &read(8, 10), 1_000), "same wins and lower LP is a new loss or decay");
         assert!(!lags_behind(&saved, &read(40, 11), 1_000), "more wins is a new game");
         assert!(!lags_behind(&saved, &read(40, 10), 1_000 + 86_400_000), "after a day a higher LP is kept");
+    }
+
+    #[test]
+    fn a_typical_puuid_is_left_unchanged_in_the_lcu_path() {
+        assert_eq!(encode_puuid("puuid-a"), "puuid-a");
+        assert_eq!(encode_puuid("synthetic-main"), "synthetic-main");
+        assert_eq!(encode_puuid("puuid/a"), "puuid%2Fa");
     }
 
     #[test]

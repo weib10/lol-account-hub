@@ -114,10 +114,10 @@ mod imp {
         1
     }
 
-    /// Tailscale Serve 不能替後端加上自訂標頭。助手另開一個只接受 tailscaled 連線的本機埠，由它補上 serve.secret，
+    /// Tailscale Serve 不能替後端加上自訂標頭。助手另開一個只接受 tailscaled 連線的本機埠，由它補上行程內的代理密鑰，
     /// 主埠看到轉送標頭卻沒有這個密鑰就拒絕。Serve 改指向這個代理埠
     async fn start_phone_proxy(app: std::sync::Arc<lam::app::App>, helper_port: u16) -> Result<(), String> {
-        let secret = app.serve_secret()?;
+        let secret = app.serve_secret().to_string();
         let proxy_port = helper_port.checked_add(1).ok_or("助手埠號太大，開不了手機代理")?;
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", proxy_port))
             .await
@@ -221,16 +221,25 @@ mod imp {
         }
         let count = u32::from_le_bytes(buf[0..4].try_into().ok()?) as usize;
         let row_size = std::mem::size_of::<MIB_TCPROW_OWNER_PID>();
-        let peer_ip = u32::from_be_bytes(ip.octets());
-        let tcp_port = |raw: u32| u16::from_be((raw & 0xffff) as u16);
+        let peer_ip = ip.octets();
+        let proxy_ip = [127, 0, 0, 1];
         for i in 0..count {
             let off = 4 + i * row_size;
             if off + row_size > buf.len() {
                 break;
             }
             let row = unsafe { std::ptr::read_unaligned(buf.as_ptr().add(off).cast::<MIB_TCPROW_OWNER_PID>()) };
-            // 對方那一端：本機埠是客戶端埠、遠端埠是代理埠
-            if row.dwLocalAddr == peer_ip && tcp_port(row.dwLocalPort) == peer.port() && tcp_port(row.dwRemotePort) == proxy_port {
+            // 對方那一端：本機位址／埠是客戶端，遠端位址／埠是代理
+            if lam::phone::tcp_row_is_proxy_peer(
+                row.dwLocalAddr,
+                row.dwLocalPort,
+                row.dwRemoteAddr,
+                row.dwRemotePort,
+                peer_ip,
+                peer.port(),
+                proxy_ip,
+                proxy_port,
+            ) {
                 return Some(row.dwOwningPid);
             }
         }

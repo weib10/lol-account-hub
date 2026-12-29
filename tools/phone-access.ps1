@@ -7,7 +7,7 @@
 # 開啟會做的事：
 #   - 從 tailscale status --json 讀這台電腦的 Tailscale 名稱與登入帳號，寫成資料夾裡的 remote.json（助手只接受這個帳號）
 #   - tailscale serve --bg --https=8443 把 https://<名稱>:8443 轉到助手的手機代理埠（助手埠 + 1）
-#     代理只接受 Tailscale 服務的連線，並補上 serve.secret；直接打助手埠並偽造 Tailscale 標頭會被擋
+#     代理只接受 Tailscale 服務的連線，並補上助手行程內的密鑰；直接打助手埠並偽造 Tailscale 標頭會被擋
 # 這是這台電腦的常駐網路設定，不併進 deploy-lam.ps1。
 
 [CmdletBinding(DefaultParameterSetName = 'Status')]
@@ -54,13 +54,6 @@ if ($Enable) {
     if (-not $login) { throw '讀不到這台電腦登入的 Tailscale 帳號' }
     $helperPort = Get-HelperPort
     $proxyPort = $helperPort + 1
-    $secretPath = Join-Path $DataDir 'serve.secret'
-    if (-not (Test-Path $secretPath)) {
-        $bytes = New-Object byte[] 32
-        [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-        $secret = -join ($bytes | ForEach-Object { $_.ToString('x2') })
-        [IO.File]::WriteAllText($secretPath, $secret, (New-Object Text.UTF8Encoding $false))
-    }
     & $ts serve --bg "--https=$ServePort" "http://127.0.0.1:$proxyPort" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "tailscale serve 失敗（$LASTEXITCODE），沒有開啟" }
     # serve 成功才寫 remote.json。不帶 BOM 的 UTF-8（PowerShell 5.1 的 Set-Content -Encoding UTF8 會加 BOM；助手兩種都讀得懂）
@@ -74,8 +67,6 @@ if ($Enable) {
 if ($Disable) {
     & $ts serve "--https=$ServePort" off | Out-Host
     if (Test-Path $Remote) { Remove-Item $Remote -Force }
-    $secretPath = Join-Path $DataDir 'serve.secret'
-    if (Test-Path $secretPath) { Remove-Item $secretPath -Force }
     Write-Host '已關閉手機存取（配對過的手機留著；要移除到管理頁「設定 → 手機」）'
     exit 0
 }

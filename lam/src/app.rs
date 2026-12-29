@@ -366,6 +366,8 @@ pub struct App {
     pub(crate) syncing_others: std::sync::atomic::AtomicBool,
     events: broadcast::Sender<Event>,
     launcher_secret: String,
+    /// 手機代理與主埠之間的密鑰，只存在這個行程裡
+    serve_secret: String,
     bootstrap_codes: Mutex<HashMap<String, i64>>,
     /// 已核對過的分頁授權（token 雜湊），免得每個請求都查資料庫
     tokens: Mutex<HashMap<String, i64>>,
@@ -948,9 +950,8 @@ impl App {
         let damaged = Damaged::of(store.data_version().ok(), &damaged);
         let launcher_secret = random_hex(32);
         write_launcher_secret(&deps.data_dir.join("launcher.secret"), &launcher_secret)?;
-        if deps.data_dir.join(crate::phone::REMOTE_CONFIG).is_file() {
-            crate::phone::ensure_serve_secret(&deps.data_dir)?;
-        }
+        crate::phone::remove_legacy_serve_secret(&deps.data_dir);
+        let serve_secret = random_hex(32);
         let (events, _) = broadcast::channel(256);
         Ok(Arc::new(App {
             store: Mutex::new(store),
@@ -975,6 +976,7 @@ impl App {
             syncing_others: std::sync::atomic::AtomicBool::new(false),
             events,
             launcher_secret,
+            serve_secret,
             bootstrap_codes: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
             phone: crate::phone::PhoneState::default(),
@@ -1166,9 +1168,13 @@ impl App {
         &self.data_dir
     }
 
-    /// 手機代理用的密鑰；手機存取沒開也會在需要時建立
-    pub fn serve_secret(&self) -> Result<String, String> {
-        crate::phone::ensure_serve_secret(&self.data_dir)
+    /// 手機代理用的密鑰。每次啟動重新產生，只留在記憶體
+    pub fn serve_secret(&self) -> &str {
+        &self.serve_secret
+    }
+
+    pub fn serve_secret_matches(&self, given: &str) -> bool {
+        crate::phone::serve_secret_matches(&self.serve_secret, given)
     }
 
     pub(crate) fn load(&self, store: &Store, id: &str) -> AppResult<AccountRow> {

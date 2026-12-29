@@ -145,7 +145,7 @@ impl H {
             .header("x-lam", "1")
             .header("tailscale-headers-info", "https://tailscale.com/s/serve-headers")
             .header("tailscale-user-login", PHONE_OWNER)
-            .header("x-lam-serve", self.app.serve_secret().unwrap_or_default())
+            .header("x-lam-serve", self.app.serve_secret())
             .header("x-forwarded-for", "100.64.0.2")
             .header("x-forwarded-proto", "https")
             .header("content-type", "application/json");
@@ -455,7 +455,21 @@ fn puuid_path_segments_reject_separators_and_keep_synthetic_ids() {
     for bad in ["../secret", "puuid/a", "puuid?x=1", "", "puuid a", "puuid%2f"] {
         assert!(!lam::rank::safe_puuid(bad), "{bad}");
     }
-    assert_eq!(lam::rank::encode_puuid("puuid-a"), "%70%75%75%69%64%2D%61");
+    assert_eq!(lam::rank::encode_puuid("puuid-a"), "puuid-a");
+    assert_eq!(lam::rank::encode_puuid("synthetic-main"), "synthetic-main");
+}
+
+#[tokio::test]
+async fn startup_removes_a_leftover_serve_secret_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let leftover = dir.path().join("serve.secret");
+    std::fs::write(&leftover, "synthetic-legacy-secret-value-0001").unwrap();
+    let riot = Arc::new(FakeRiot::default());
+    let clock = Arc::new(FakeClock(AtomicI64::new(T0)));
+    let app = App::new(deps(dir.path(), riot, clock)).unwrap();
+    assert!(!leftover.exists());
+    assert!(!app.serve_secret().is_empty());
+    assert!(!dir.path().join("serve.secret").exists());
 }
 
 #[test]

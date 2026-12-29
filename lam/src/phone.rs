@@ -20,8 +20,8 @@ use crate::store::PhoneDevice;
 
 /// 資料夾裡的手機存取設定；沒有這個檔就完全不接受遠端請求。由 `tools\phone-access.ps1 -Enable` 產生
 pub const REMOTE_CONFIG: &str = "remote.json";
-/// 手機代理跟助手之間的共用密鑰。只有本機的 Serve 代理拿得到，別的程序偽造 Tailscale 標頭也不算
-pub const SERVE_SECRET: &str = "serve.secret";
+/// 舊版寫在資料夾裡的代理密鑰檔。現在密鑰只留在行程記憶體，啟動時刪掉殘檔
+pub const SERVE_SECRET_FILE: &str = "serve.secret";
 /// 代理轉進來時帶的標頭
 pub const SERVE_HEADER: &str = "x-lam-serve";
 pub const SESSION_COOKIE: &str = "lam_m";
@@ -82,26 +82,43 @@ impl RemoteConfig {
     }
 }
 
-/// 讀或建立 serve.secret。手機存取開著時，遠端請求必須帶這個值
-pub fn ensure_serve_secret(dir: &Path) -> Result<String, String> {
-    let path = dir.join(SERVE_SECRET);
-    if let Ok(text) = std::fs::read_to_string(&path) {
-        let secret = text.trim().to_string();
-        if secret.len() >= 32 {
-            return Ok(secret);
-        }
-    }
-    let secret = random_hex(32);
-    std::fs::write(&path, &secret).map_err(|e| format!("寫不了 {SERVE_SECRET}：{e}"))?;
-    Ok(secret)
+/// 啟動時刪掉舊版留下的 serve.secret。密鑰改由行程自己產生，不再寫進檔案
+pub fn remove_legacy_serve_secret(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(SERVE_SECRET_FILE));
 }
 
-pub fn serve_secret_matches(dir: &Path, given: &str) -> bool {
-    let Ok(secret) = ensure_serve_secret(dir) else { return false };
+pub fn serve_secret_matches(secret: &str, given: &str) -> bool {
     if given.len() != secret.len() {
         return false;
     }
     given.bytes().zip(secret.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+}
+
+/// MIB_TCPROW 的 IPv4 DWORD：四個位元組就是位址本身，用原生 endian 讀出來才對得上
+pub fn ipv4_dword(octets: [u8; 4]) -> u32 {
+    u32::from_ne_bytes(octets)
+}
+
+/// MIB_TCPROW 的埠放在 DWORD 低 16 位，而且是網路序
+pub fn tcp_port_from_mib(raw: u32) -> u16 {
+    u16::from_be((raw & 0xffff) as u16)
+}
+
+/// 對方那一端的 TCP 列：本機位址／埠是客戶端，遠端位址／埠是代理
+pub fn tcp_row_is_proxy_peer(
+    local_addr: u32,
+    local_port: u32,
+    remote_addr: u32,
+    remote_port: u32,
+    peer_ip: [u8; 4],
+    peer_port: u16,
+    proxy_ip: [u8; 4],
+    proxy_port: u16,
+) -> bool {
+    local_addr == ipv4_dword(peer_ip)
+        && tcp_port_from_mib(local_port) == peer_port
+        && remote_addr == ipv4_dword(proxy_ip)
+        && tcp_port_from_mib(remote_port) == proxy_port
 }
 
 /// challenge 要用在哪裡：用在別處的簽章不算（登入工作階段的簽章不能拿去看密碼）
@@ -639,6 +656,38 @@ mod tests {
         for _ in 0..50 {
             let c = pair_code();
             assert!(c.len() == 6 && c.bytes().all(|b| b.is_ascii_digit()), "{c}");
+        }
+    }
+
+    #[test]
+    fn mib_tcp_row_matches_native_endian_ipv4_bytes() {
+        let peer = [127, 0, 0, 1];
+        let proxy = [127, 0, 0, 1];
+        let local_port = u32::from(40000u16.to_be());
+        let remote_port = u32::from(41740u16.to_be());
+        assert!(tcp_row_is_proxy_peer(
+            ipv4_dword(peer),
+            local_port,
+            ipv4_dword(proxy),
+            remote_port,
+            peer,
+            40000,
+            proxy,
+            41740,
+        ));
+        // 用錯 endian 讀出來的位址對不上，代理就會把真正的 Tailscale 連線全部擋掉
+        if cfg!(target_endian = "little") {
+            assert_ne!(ipv4_dword(peer), u32::from_be_bytes(peer));
+            assert!(!tcp_row_is_proxy_peer(
+                u32::from_be_bytes(peer),
+                local_port,
+                ipv4_dword(proxy),
+                remote_port,
+                peer,
+                40000,
+                proxy,
+                41740,
+            ));
         }
     }
 }
