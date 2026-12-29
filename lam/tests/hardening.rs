@@ -306,7 +306,7 @@ async fn a_password_saved_again_before_its_removal_does_not_come_back_from_an_ol
 async fn a_login_refreshed_before_a_permanent_deletion_does_not_come_back_from_an_older_snapshot() {
     let h = h();
     h.unlock().await;
-    let id = h.linked("Sell", "puuid-s", b"blob-s").await;
+    let id = h.linked("Solo", "puuid-s", b"blob-s").await;
     h.ok("POST", "/api/import", Some(json!({ "text": "別的號,acc9,,,," }))).await;
     // 再連結一次（等同切走時順手更新 token）：登入狀態重新加密
     h.ok("POST", "/api/link", Some(json!({ "account_id": id }))).await;
@@ -3518,7 +3518,7 @@ async fn a_keyring_that_cannot_be_written_stops_the_change_and_keeps_everything(
     assert!(!h.opens(pw.as_ref()));
 }
 
-/// 永久刪除之後重新連結同一個 Riot 帳號（之後又拿回來、建了新的一筆）：配新的金鑰。還原更早的備份不會把舊的登入帶回來，
+/// 永久刪除之後重新連結同一個 Riot 帳號（重新建了一筆紀錄）：配新的金鑰。還原更早的備份不會把舊的登入帶回來，
 /// 也不會弄壞新的：再還原回來（還原前快照），新的快速登入照樣能用
 #[tokio::test]
 async fn a_login_linked_again_after_its_destruction_survives_restoring_an_older_backup() {
@@ -3529,7 +3529,7 @@ async fn a_login_linked_again_after_its_destruction_survives_restoring_an_older_
     h.delete_for_good(&old).await;
     h.riot.register(b"blob-a2", identity("p-a", "Alpha#TW2"));
     h.riot.sign_in_with(b"blob-a2");
-    let again = h.create(json!({ "nickname": "買回來的" })).await;
+    let again = h.create(json!({ "nickname": "重新加入的" })).await;
     h.ok("POST", "/api/link", Some(json!({ "account_id": again }))).await;
     let (_, new_login) = h.sealed_of(&again);
     h.clock.advance(1000);

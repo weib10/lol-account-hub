@@ -1140,8 +1140,8 @@ mod tests {
     fn deleting_a_group_moves_its_accounts_to_the_default_group() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::open(&dir.path().join("accounts.db")).unwrap();
-        let g = store.create_group("上架").unwrap().unwrap();
-        assert_eq!(store.create_group("上架").unwrap(), None);
+        let g = store.create_group("積分").unwrap().unwrap();
+        assert_eq!(store.create_group("積分").unwrap(), None);
         let mut a = AccountRow::new("a".into(), "a".into(), Lifecycle::Active, 1);
         a.group_id = g;
         store.save(&a).unwrap();

@@ -2999,7 +2999,7 @@ test("a dialog without OK (settings) keeps text typed into a field that still ne
   assert.ok(!p.dlg.open, "changing an auto-saved select does not block dismiss");
   formDialog("設定", [name], null);
   p.dlg.listeners.focusin({ target: name });
-  name.value = "上架";
+  name.value = "積分";
   p.dlg.listeners.input({ target: name });
   outsideClick(p);
   assert.ok(p.dlg.open, "a half-typed group name is not thrown away");

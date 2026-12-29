@@ -2434,10 +2434,10 @@ async fn archive_restore_and_delete_follow_the_transition_table() {
 async fn groups_can_be_created_renamed_and_deleted() {
     let h = h();
     assert_eq!(h.ok("GET", "/api/groups", None).await, json!([{ "id": 1, "name": "預設" }]));
-    let g = h.ok("POST", "/api/groups", Some(json!({ "name": " 上架 " }))).await;
-    assert_eq!(g["name"], "上架", "name trimmed");
+    let g = h.ok("POST", "/api/groups", Some(json!({ "name": " 積分 " }))).await;
+    assert_eq!(g["name"], "積分", "name trimmed");
     let gid = g["id"].as_i64().unwrap();
-    assert_eq!(h.call("POST", "/api/groups", Some(json!({ "name": "上架" }))).await.0, StatusCode::CONFLICT);
+    assert_eq!(h.call("POST", "/api/groups", Some(json!({ "name": "積分" }))).await.0, StatusCode::CONFLICT);
     assert_eq!(h.call("POST", "/api/groups", Some(json!({ "name": "  " }))).await.0, StatusCode::BAD_REQUEST);
 
     let plain = h.create(json!({ "nickname": "預設的號" })).await;

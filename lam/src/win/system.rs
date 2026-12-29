@@ -43,7 +43,7 @@ pub fn wide(s: &str) -> Vec<u16> {
 
 // ---- DPAPI ----
 
-/// 額外的 entropy：同一個 Windows 使用者的其他程式拿到檔案，也不能直接用 CryptUnprotectData 解開
+/// 額外的 entropy：常數公開在原始碼裡，只用來區隔應用（domain separation），不能擋住同一個 Windows 使用者下的其他程式；實際保護來自 DPAPI 綁定本機 Windows 使用者帳號
 const ENTROPY: &[u8] = b"lol-account-manager/v1";
 
 pub struct Dpapi;

@@ -258,7 +258,7 @@ try {
         Invoke-Step 'web type check (tsc)' { & (Join-Path $Crate 'node_modules\.bin\tsc.cmd') -p tsconfig.json }
         Invoke-Step 'cargo clippy'      { & $Cargo clippy --release --all-targets --quiet -- -D warnings }
         Invoke-Step 'cargo test'        { & $Cargo test --release --quiet }
-        Invoke-Step 'web regression tests' { & node --test tests/web.test.cjs }
+        Invoke-Step 'web regression tests' { & node --test tests/web.test.cjs tests/web.adversarial.test.cjs }
         Invoke-Step 'deployment regression tests' {
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'tools\tests\deploy-lam.tests.ps1')
         }
@@ -267,7 +267,7 @@ try {
         Write-Log '[check] 全部通過（-CheckOnly：不建置、不換版）'
         exit 0
     }
-    Invoke-Step 'cargo build --release' { & $Cargo build --release --quiet }
+    Invoke-Step 'cargo build --release' { & $Cargo build --release --locked --quiet }
 } finally {
     Pop-Location
 }

@@ -309,7 +309,7 @@ function card(/** @type {Account} */ a) {
   const sub = [
     [a.riot_id, a.region].filter(Boolean).join(" · ") || null,
     group && group.id !== 1 ? h("span", { class: "badge" }, group.name) : null,
-    // 鎖定只知道有沒有鎖（原因助手不送）：人不在電腦前要把帳密給別人時，看得出這個號先別開
+    // 鎖定只知道有沒有鎖（原因助手不送）：人不在電腦前用手機查看時，看得出這個帳號目前已鎖定／暫停使用
     a.locked ? h("span", { class: "badge warn" }, "已鎖定") : null,
     penalty ? h("span", { class: "badge bad" }, penalty) : null,
     ...[["單雙", decayText(a.rank_solo)], ["彈性", decayText(a.rank_flex)]].map(([name, d]) => {

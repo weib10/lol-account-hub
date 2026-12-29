@@ -301,8 +301,8 @@ pub fn check_assertion(a: &Assertion, device: &PhoneDevice, cfg: &RemoteConfig) 
 }
 
 /// 給手機的帳號資料：登入帳號跟密碼一樣要驗 Face ID 才看得到（`phone_reveal`），所以拿掉，只留 `has_login_name`；
-/// 保存登入的狀態手機用不到。鎖定只送有沒有鎖（`locked`，原因是空字串也算鎖著）：人不在電腦前要把帳密交給別人時，
-/// 得看得出「這個號先別開」；原因是寫給自己看的筆記，不送
+/// 保存登入的狀態手機用不到。鎖定只送有沒有鎖（`locked`，原因是空字串也算鎖著）：人不在電腦前用手機看帳密時，
+/// 得看得出這個帳號目前先暫停使用；原因是寫給自己看的筆記，手機頁精簡不送
 fn phone_view(v: crate::model::AccountView) -> Value {
     let has_login_name = v.login_name.is_some();
     let locked = v.lock_reason.is_some();
