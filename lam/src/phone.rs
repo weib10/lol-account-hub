@@ -119,6 +119,37 @@ pub fn tcp_row_is_proxy_peer(
         && tcp_port_from_mib(remote_port) == proxy.1
 }
 
+/// 程序快照裡的一筆：編號、父程序、執行檔名。手機代理用它判斷對方是不是 Tailscale，不必 OpenProcess
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerProc {
+    pub pid: u32,
+    pub parent: u32,
+    pub name: String,
+}
+
+/// 對方是不是 Tailscale 服務本身，或它的子程序 `tailscaled.exe`。
+/// `service_pid` 是 None 時服務查詢失敗，只核對檔名。拒絕時回傳可寫進日誌的原因（只有編號與檔名）
+pub fn tailscaled_peer_allowed(peer_pid: u32, procs: &[PeerProc], service_pid: Option<u32>) -> Result<(), String> {
+    let Some(proc) = procs.iter().find(|p| p.pid == peer_pid) else {
+        return Err(match service_pid {
+            Some(svc) => format!("pid {peer_pid} 不在程序清單 service pid {svc}"),
+            None => format!("pid {peer_pid} 不在程序清單"),
+        });
+    };
+    let detail = match service_pid {
+        Some(svc) => format!("pid {peer_pid} name {} parent {} service pid {svc}", proc.name, proc.parent),
+        None => format!("pid {peer_pid} name {} parent {}", proc.name, proc.parent),
+    };
+    if !proc.name.eq_ignore_ascii_case("tailscaled.exe") {
+        return Err(detail);
+    }
+    match service_pid {
+        None => Ok(()),
+        Some(svc) if peer_pid == svc || proc.parent == svc => Ok(()),
+        Some(_) => Err(detail),
+    }
+}
+
 /// challenge 要用在哪裡：用在別處的簽章不算（登入工作階段的簽章不能拿去看密碼）
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Purpose {
@@ -683,5 +714,52 @@ mod tests {
                 (proxy, 41740),
             ));
         }
+    }
+
+    fn procs() -> Vec<PeerProc> {
+        vec![
+            PeerProc { pid: 100, parent: 4, name: "tailscaled.exe".into() },
+            PeerProc { pid: 200, parent: 100, name: "tailscaled.exe".into() },
+            PeerProc { pid: 300, parent: 4, name: "tailscaled.exe".into() },
+            PeerProc { pid: 400, parent: 100, name: "other.exe".into() },
+        ]
+    }
+
+    #[test]
+    fn tailscale_service_pid_is_accepted() {
+        assert!(tailscaled_peer_allowed(100, &procs(), Some(100)).is_ok());
+    }
+
+    #[test]
+    fn child_of_tailscale_service_is_accepted() {
+        assert!(tailscaled_peer_allowed(200, &procs(), Some(100)).is_ok());
+    }
+
+    #[test]
+    fn other_tailscaled_that_is_not_the_service_child_is_rejected() {
+        let err = tailscaled_peer_allowed(300, &procs(), Some(100)).unwrap_err();
+        assert!(err.contains("pid 300"), "{err}");
+        assert!(err.contains("tailscaled.exe"), "{err}");
+        assert!(err.contains("parent 4"), "{err}");
+        assert!(err.contains("service pid 100"), "{err}");
+    }
+
+    #[test]
+    fn non_tailscaled_peer_is_rejected() {
+        let err = tailscaled_peer_allowed(400, &procs(), Some(100)).unwrap_err();
+        assert!(err.contains("pid 400"), "{err}");
+        assert!(err.contains("other.exe"), "{err}");
+    }
+
+    #[test]
+    fn missing_peer_pid_is_rejected() {
+        let err = tailscaled_peer_allowed(999, &procs(), Some(100)).unwrap_err();
+        assert!(err.contains("pid 999"), "{err}");
+    }
+
+    #[test]
+    fn without_a_service_pid_any_tailscaled_name_is_accepted() {
+        assert!(tailscaled_peer_allowed(300, &procs(), None).is_ok());
+        assert!(tailscaled_peer_allowed(400, &procs(), None).is_err());
     }
 }

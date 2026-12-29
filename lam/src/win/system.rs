@@ -306,6 +306,7 @@ pub fn hello_available() -> Result<bool, String> {
 
 pub struct ProcessInfo {
     pub pid: u32,
+    pub parent: u32,
     pub name: String,
 }
 
@@ -321,12 +322,49 @@ pub fn processes() -> Vec<ProcessInfo> {
         let mut ok = Process32FirstW(snap, &mut entry);
         while ok != 0 {
             let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
-            out.push(ProcessInfo { pid: entry.th32ProcessID, name: String::from_utf16_lossy(&entry.szExeFile[..len]) });
+            out.push(ProcessInfo {
+                pid: entry.th32ProcessID,
+                parent: entry.th32ParentProcessID,
+                name: String::from_utf16_lossy(&entry.szExeFile[..len]),
+            });
             ok = Process32NextW(snap, &mut entry);
         }
         CloseHandle(snap);
     }
     out
+}
+
+/// Tailscale 服務目前的程序編號。一般使用者開得了服務控制管理員的查詢，不必 OpenProcess。
+/// 查不到、或服務沒在跑（程序編號是 0）時回 None
+pub fn tailscale_service_pid() -> Option<u32> {
+    use windows_sys::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT,
+        SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_STATUS_PROCESS,
+    };
+    unsafe {
+        let scm = OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT);
+        if scm.is_null() {
+            return None;
+        }
+        let name = wide("Tailscale");
+        let svc = OpenServiceW(scm, name.as_ptr(), SERVICE_QUERY_STATUS);
+        if svc.is_null() {
+            CloseServiceHandle(scm);
+            return None;
+        }
+        let mut status = SERVICE_STATUS_PROCESS::default();
+        let mut needed = 0u32;
+        let ok = QueryServiceStatusEx(
+            svc,
+            SC_STATUS_PROCESS_INFO,
+            (&mut status as *mut SERVICE_STATUS_PROCESS).cast(),
+            size_of::<SERVICE_STATUS_PROCESS>() as u32,
+            &mut needed,
+        );
+        CloseServiceHandle(svc);
+        CloseServiceHandle(scm);
+        (ok != 0 && status.dwProcessId != 0).then_some(status.dwProcessId)
+    }
 }
 
 /// 程序已經跑了多久；開不了程序或讀不到時間時回 None
