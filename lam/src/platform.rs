@@ -200,6 +200,30 @@ pub struct LeagueSettings {
     pub input: serde_json::Value,
 }
 
+/// 帳號的隊伍語音設定：名稱（照帳號設定 `LCUPreferences/lol-premade-voice` 的寫法）→ 值。只有跟著帳號走的項目，見 `VOICE_FIELDS`
+pub type VoiceSettings = std::collections::BTreeMap<String, serde_json::Value>;
+
+/// 跟著帳號走的語音項目：帳號設定裡的名稱、LoL 正在用的那份（`/lol-premade-voice/v1/settings`）裡的名稱
+const VOICE_FIELDS: [(&str, &str); 6] = [
+    ("autoJoin", "autoJoin"),
+    ("autoJoinTeamVoice", "autoJoinTeamVoice"),
+    ("inputMode", "inputMode"),
+    ("muteOnConnect", "muteOnConnect"),
+    ("pushToTalkKey", "pttKey"),
+    ("pushToTalkTeamKey", "pushToTalkTeamKey"),
+];
+
+/// 挑出語音項目：以帳號設定為準（LoL 剛開好時正在用的那份可能還是空白），帳號沒存過的項目（2026-12-28 實測真的會缺）看正在用的值
+pub fn voice_settings_from(account: &serde_json::Value, live: &serde_json::Value) -> VoiceSettings {
+    VOICE_FIELDS
+        .iter()
+        .filter_map(|(name, live_name)| {
+            let v = account.pointer(&format!("/data/{name}")).or_else(|| live.get(live_name))?;
+            Some(((*name).to_string(), v.clone()))
+        })
+        .collect()
+}
+
 /// 要寫哪一份 LCU 設定
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsKind {
@@ -251,6 +275,9 @@ pub trait RiotPlatform: Send + Sync {
     fn league_patch(&self) -> LeaguePatch;
     /// 讀不到 LCU 的登入者、或讀取途中登入者換了，回 Err（核對不了就不寫）
     fn ranked_stats(&self) -> Result<FromLeague<RankedStats>, String>;
+    /// 用目前登入的 LoL 查同伺服器另一個帳號的牌位。LoL 不給別人的敗場與衰退天數，這兩項一律當成沒讀到；
+    /// 沒牌位時分不出是未定級還是沒給。`FromLeague::puuid` 是 LCU 當時的登入者，呼叫端要核對它就是 Riot Client 登入的那個
+    fn ranked_stats_of(&self, puuid: &str) -> Result<FromLeague<RankedStats>, String>;
     /// 請 LoL 客戶端把自己的視窗叫到前景（LCU `/riotclient/ux-show`，由 LoL 自己顯示，助手不碰視窗、不模擬輸入）。
     /// LoL 沒開或 LCU 拒絕時回 Err
     fn show_league(&self) -> Result<(), String>;
@@ -280,6 +307,10 @@ pub trait RiotPlatform: Send + Sync {
     /// 請 LoL 客戶端重讀設定檔（LCU `POST /lol-game-settings/v1/reload-post-game`，每場打完它自己也會做一次）：
     /// 檔案裡 LCU 管的項目換進記憶體並推上帳號雲端，LCU 沒開放的項目留在記憶體與檔案裡給遊戲讀。登入者的核對同 `patch_game_settings`
     fn reload_game_settings(&self, puuid: &str) -> Result<(), PatchError>;
+    /// 目前登入帳號的隊伍語音設定；讀不到的項目不在裡面
+    fn voice_settings(&self) -> Result<FromLeague<VoiceSettings>, String>;
+    /// 改帳號的隊伍語音設定（只帶要改的項目，LoL 會合併，也會換進正在用的那份與快捷鍵）。登入者的核對同 `patch_game_settings`
+    fn patch_voice_settings(&self, puuid: &str, changes: &VoiceSettings) -> Result<(), PatchError>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

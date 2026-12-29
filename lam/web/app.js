@@ -12,7 +12,7 @@ import { TIER_ZH, TIER_COLOR, webUrl, fieldAction, rankText, recordText, readDay
 /** @typedef {{id:number,name:string}} Group */
 /** 全部帳號共用的自訂欄位；帳號的 custom_fields 以欄位 id（字串）對應值 @typedef {{id:number,name:string}} FieldDef */
 /** @typedef {{unlocked:boolean,client:string,current_riot_id:string|null,current_login_name:string|null,current_account_id:string|null,league_phase:string|null,league_open:boolean,game_running:boolean,switch_lock?:string|null,unfinished_game?:boolean,game_settings_lock?:string|null,match_history_site:string|null,match_history_sites:{id:string,name:string,live:boolean}[],job:Job|null,backup_error:string|null,damaged_secrets:string[],damaged_logins:string[],game_settings:GameSettings|null,game_settings_backups:Record<string,number>,game_settings_reminder?:{account_id:string,count:number}|null,idle_lock_minutes:number}} Status */
-/** 存著的「我的遊戲設定」（LoL 的 PersistedSettings.json）摘要 @typedef {{captured_at:number,source:string|null,source_account_id:string|null}} GameSettings */
+/** 存著的「我的遊戲設定」（LoL 的 PersistedSettings.json）摘要 @typedef {{captured_at:number,source:string|null,source_account_id:string|null,voice?:boolean}} GameSettings */
 /** 目前登入的帳號跟「我的遊戲設定」不一樣的一項：now 是帳號現在的值（設定檔裡沒有是 null） @typedef {{file:string,section:string,name:string,now:string|null,saved:string}} SettingDiff */
 
 // 牌位與階級的選單選項（顯示用）。能不能存、達標沒、還差多少 LP 都由助手判斷（model.rs 的 Goal::validate、goal_met、goal_left）
@@ -718,6 +718,8 @@ const SETTING_ZH = /** @type {Record<string, string>} */ ({
   evtPlayerAttackMove: "攻擊移動", evtPlayerAttackMoveClick: "攻擊移動（直接點）", evtPlayerMoveClick: "移動", evtPlayerStopPosition: "停止", evtPlayerHoldPosition: "原地不動",
   evtCameraLockToggle: "切換鎖定視角", evtCameraSnap: "視角移到自己", evtOpenShop: "開商店", evtShowScoreBoard: "計分板", evtChampionOnly: "只選英雄",
   evtPlayerPingMIA: "信號：敵人消失", evtPlayerPingOMW: "信號：正在路上", evtPushToTalk: "按鍵說話", evtPushToTalkTeam: "按鍵說話（隊伍）",
+  autoJoin: "自動加入組隊語音", autoJoinTeamVoice: "自動加入全隊語音", inputMode: "麥克風模式", muteOnConnect: "進語音時先靜音",
+  pushToTalkKey: "按鍵說話", pushToTalkTeamKey: "按鍵說話（隊伍）",
   evtToggleFPSAndLatency: "顯示 FPS 與延遲", evtChatHistory: "聊天紀錄", evtSelectSelf: "選自己",
 });
 /** 施放方式的前綴，長的在前 */
@@ -750,7 +752,9 @@ function settingLabel(/** @type {string} */ name) {
 /** 設定值換成看得懂的：只有名稱看得出是開關或音量的才換，其他照檔案裡的值 */
 function settingValue(/** @type {string} */ name, /** @type {string|null} */ value) {
   if (value === null) return "（沒有這項）";
-  if (value === "") return "（空白）";
+  if (value === "") return /^pushToTalk/.test(name) ? "沒設按鍵" : "（空白）";
+  if (name === "inputMode") return value === "pushToTalk" ? "按鍵說話" : value === "voiceActivity" ? "自動感應" : value;
+  if (/^(autoJoin|autoJoinTeamVoice|muteOnConnect)$/.test(name)) return value === "true" ? "開" : value === "false" ? "關" : value;
   if (/^\[<Unbound>\](,\[<Unbound>\])*$/.test(value)) return "沒設按鍵";
   if (/^(Enable|Show|Hide|Draw|Flip)|Mute$|_Enabled$|^evt.+smart$|^(SnapCameraOnRespawn|AutoAcquireTarget|PredictMovement|RelativeTeamColors|MinimapMoveSelf|SmartCastOnKeyRelease)$/.test(name) && /^[01]$/.test(value)) return value === "1" ? "開" : "關";
   if (/^[\d.]+$/.test(value) && Number.isFinite(Number(value))) {
@@ -762,11 +766,12 @@ function settingValue(/** @type {string} */ name, /** @type {string|null} */ val
 /** 差異分成幾類，照這個順序列 */
 function settingGroup(/** @type {SettingDiff} */ d) {
   if (d.file === "input") return "快捷鍵";
+  if (d.file === "voice") return "語音";
   if (d.section === "Volume") return "音效";
   if (d.section === "HUD" || d.section === "FloatingText") return "介面";
   return d.section === "General" ? "一般" : "其他";
 }
-const SETTING_GROUPS = ["一般", "介面", "音效", "快捷鍵", "其他"];
+const SETTING_GROUPS = ["一般", "介面", "音效", "快捷鍵", "語音", "其他"];
 
 /** 差異清單的內容；名稱認得的排前面，原名放在下面一行 */
 function settingsDiffBody(/** @type {SettingDiff[]} */ items) {
@@ -1580,7 +1585,7 @@ function flexLine(/** @type {Account} */ a, /** @type {boolean} */ isCurrent) {
   const timed = tail.length > 0;
   if (isCurrent) {
     if (timed) tail.push(" ");
-    tail.push(h("button", { class: "icon-btn tiny", "aria-label": "更新牌位與狀態", title: "更新牌位與狀態", disabled: !S.connected,
+    tail.push(h("button", { class: "icon-btn tiny", "aria-label": "更新牌位與狀態", title: "更新牌位與狀態，也更新其他帳號的牌位", disabled: !S.connected,
       dataset: { key: `${a.id}:refresh` },
       onclick: async (/** @type {MouseEvent} */ ev) => {
         const btn = /** @type {HTMLButtonElement} */ (ev.currentTarget);
@@ -1590,7 +1595,7 @@ function flexLine(/** @type {Account} */ a, /** @type {boolean} */ isCurrent) {
   }
   // 兩個佇列都沒讀過：上面那行已經寫了「牌位尚未取得」，這裡只留「登入後更新」或重新整理圖示
   if (neverRanked(a)) return tail.length ? h("div", { class: "sub" }, dotted([tail])) : null;
-  const flexRecord = recordSpan(a.rank_flex);
+  const flexRecord = recordSpan(a.rank_flex, a.rank_solo);
   const rank = ["彈性 ", crest(a.rank_flex, "sm"), rankText(a.rank_flex), ...(flexRecord ? [" ", flexRecord] : [])];
   // 後面只有重新整理圖示（目前登入、還沒讀過牌位）：跟牌位放同一組，不在中間多一個點
   return h("div", { class: "sub" }, dotted(!tail.length ? [rank] : timed ? [rank, tail] : [[...rank, " ", ...tail]]));
@@ -1603,13 +1608,16 @@ function rankError(/** @type {Account} */ a) {
 }
 
 /** 本季勝敗與勝率（「4勝 3負 57%」），沒打過或還沒讀到就不畫。跟牌位一起讀：哪天讀的放在提示裡，
- * 一週以前讀的直接寫在後面（換季後還沒登入的號，上一季的戰績才不會看起來像這一季的；手機頁與狀態對話框一律寫） */
+ * 一週以前讀的直接寫在後面（換季後還沒登入的號，上一季的戰績才不會看起來像這一季的；手機頁與狀態對話框一律寫）。
+ * `other` 是同一個帳號的另一個佇列：它比這個晚一天以上讀到時（沒登入時只更新得到其中一個，因為順便查其他帳號時兩個佇列不一定一起讀到），沒有勝敗也寫是哪天讀的，
+ * 那一列唯一的更新時間才不會被當成兩個都是剛讀的 */
 const RECORD_STALE_MS = 7 * 86_400_000;
-function recordSpan(/** @type {Rank} */ r) {
+function recordSpan(/** @type {Rank} */ r, /** @type {Rank} */ other) {
   const t = recordText(r);
-  if (!t) return null;
+  const behind = r.state === "Ranked" && !!r.synced_at && (other.synced_at ?? 0) - r.synced_at > 86_400_000;
+  if (!t && !behind) return null;
   const day = r.synced_at ? readDay(r.synced_at) : "";
-  const stale = !!r.synced_at && Date.now() - r.synced_at > RECORD_STALE_MS;
+  const stale = behind || (!!r.synced_at && Date.now() - r.synced_at > RECORD_STALE_MS);
   return h("span", { class: "record", title: day ? `${day} 讀到` : undefined }, stale ? `${t}（${day} 讀到）` : t);
 }
 
@@ -1620,7 +1628,7 @@ function rankBlock(/** @type {Account} */ a, /** @type {boolean} */ isCurrent) {
   // 沒有資料的不該比資料大聲：還沒讀過牌位時只寫一行小字，不放徽章、不重複「單雙／彈性 尚未取得」
   const solo = neverRanked(a)
     ? h("div", { class: "solo" }, h("span", { class: "value", dataset: { none: "" } }, "牌位尚未取得"))
-    : h("div", { class: "solo" }, crest(a.rank_solo, "lg"), h("span", { class: "value", dataset: a.rank_solo.state === "Ranked" ? undefined : { none: "" } }, rankText(a.rank_solo)), h("span", { class: "label" }, "單雙"), recordSpan(a.rank_solo));
+    : h("div", { class: "solo" }, crest(a.rank_solo, "lg"), h("span", { class: "value", dataset: a.rank_solo.state === "Ranked" ? undefined : { none: "" } }, rankText(a.rank_solo)), h("span", { class: "label" }, "單雙"), recordSpan(a.rank_solo, a.rank_flex));
   // 還沒讀過牌位：「登入後更新」緊接在「牌位尚未取得」下面，平常不畫的「設定目標」排最後，中間才不會空一行
   const lines = neverRanked(a)
     ? [flexLine(a, isCurrent), goalLine(a, "solo"), goalLine(a, "flex")]
@@ -1663,7 +1671,7 @@ function renderCard(/** @type {Account} */ a) {
     // 沒有牌位時色帶收成一條細線、小字（原本整排新帳號的主視覺都是 20px 的「尚未取得」）
     h("div", { class: "band", dataset: ranked ? undefined : { none: "" } },
       h("span", { class: "tier" }, ranked ? crest(r, "xl") : null, ranked ? `${TIER_ZH[r.tier ?? ""] ?? r.tier}${r.division ? ` ${r.division}` : ""}` : r.state === "NotFetched" ? "牌位尚未取得" : rankText(r)),
-      ranked ? h("span", { class: "lp" }, `${r.lp ?? 0} LP`, recordSpan(r)) : null),
+      ranked ? h("span", { class: "lp" }, `${r.lp ?? 0} LP`, recordSpan(r, a.rank_flex)) : null),
     h("div", { class: "body" },
       h("div", { class: "name" }, nameTitle(a, key, off)),
       h("div", { class: "sub" }, [a.riot_id, a.region].filter(Boolean).join(" · ") || "（未填 Riot ID）"),
@@ -2138,7 +2146,7 @@ async function captureGameSettings(/** @type {Account} */ a) {
   try {
     const r = await api("POST", "/api/game-settings/capture");
     if (S.status) S.status.game_settings = r;
-    toast(`已存下「${a.nickname}」的遊戲設定與快捷鍵`);
+    toast(r.voice === false ? `已存下「${a.nickname}」的遊戲設定與快捷鍵；這次讀不到隊伍語音設定，沒有存到` : `已存下「${a.nickname}」的遊戲設定、快捷鍵與隊伍語音`);
   } catch (e) { toast(e.message); }
 }
 
@@ -2151,6 +2159,7 @@ async function applyGameSettings(/** @type {Account} */ a) {
   if (g.source_account_id !== a.id || noBackup) {
     const ok = await confirmDialog("套用我的遊戲設定",
       `把${gameSettingsSource(g)}的遊戲設定與快捷鍵（${exact(g.captured_at)} 存的）套到「${a.nickname}」？\n\n會改掉「${a.nickname}」目前的設定（含開局鎖定視角、聊天這類），LoL 會馬上讀進去。` +
+      (g.voice ? `隊伍語音的開關與按鍵說話的鍵也會一起換；「進語音時先靜音」不一樣的話，LoL 可能順便改掉麥克風目前的靜音，進語音前看一下。` : "") +
       (noBackup ? `\n\n「${a.nickname}」還沒設定快速登入，不會先備份它原本的設定，套用後沒有可以還原的備份。` : ""), "套用");
     if (!ok) return;
   }
@@ -2161,10 +2170,11 @@ async function applyGameSettings(/** @type {Account} */ a) {
     // refused：LoL 沒收下的項目數（它不收那個值），之後套用不再寫；unconfirmed：寫進去了，但等不到 LoL 寫回設定檔、不確定收下沒有
     const refused = r.refused ? `；有 ${r.refused} 項 LoL 不接受，維持「${who}」原本的值` : "";
     const unsure = r.unconfirmed ? `；另有 ${r.unconfirmed} 項寫進去了，但沒能確認 LoL 收下` : "";
+    const voice = r.voice_error ? `；隊伍語音沒有套用（${r.voice_error}）` : "";
     const backup = r.backed_up ? "；原本的設定已備份，可在「更多」還原" : "";
     const back = r.reconnect ? "。可以重新連線了" : "";
-    toast((r.changed === 0 && !r.unconfirmed ? `「${who}」的設定已經跟我的遊戲設定一樣${refused}`
-      : `已套用 ${r.changed} 項到「${who}」${refused}${unsure}${backup}`) + back);
+    toast((r.changed === 0 && !r.unconfirmed ? `「${who}」的設定已經跟我的遊戲設定一樣${refused}${voice}`
+      : `已套用 ${r.changed} 項到「${who}」${refused}${unsure}${voice}${backup}`) + back);
   } catch (e) { toast(e.message); }
 }
 
@@ -2207,9 +2217,10 @@ async function restoreGameSettings(/** @type {Account} */ a) {
     // refused：LoL 沒收下的項數；unconfirmed：寫進去了，但等不到 LoL 寫回設定檔、不確定收下沒有
     const refused = r.refused ? `；有 ${r.refused} 項 LoL 不接受` : "";
     const unsure = r.unconfirmed ? `；${r.unconfirmed} 項寫進去了，但沒能確認 LoL 收下` : "";
+    const voice = r.voice_error ? `；隊伍語音沒有還原（${r.voice_error}）` : "";
     const back = r.reconnect ? "。可以重新連線了" : "";
-    toast((r.changed === 0 && !r.unconfirmed && !r.refused ? `「${r.target}」已經是上次套用前的設定`
-      : `已把「${r.target}」還原成上次套用前的設定${refused}${unsure}`) + back);
+    toast((r.changed === 0 && !r.unconfirmed && !r.refused && !voice ? `「${r.target}」已經是上次套用前的設定`
+      : `已把「${r.target}」還原成上次套用前的設定${refused}${unsure}${voice}`) + back);
   } catch (e) { toast(e.message); }
 }
 
@@ -3213,19 +3224,21 @@ async function settingsDialog(scrollTo = 0, focusKey = "") {
     fieldList,
     h("h3", {}, "我的遊戲設定"),
     // 一般玩家不知道這是 PersistedSettings.json（作者 2026-11-16）：先講它是什麼、怎麼用、會被什麼蓋回，檔名放到細節裡
-    h("p", { class: "muted" }, "把一個帳號在遊戲裡調好的設定（遊戲內「選項」裡的畫面、音效、介面與快捷鍵）存一份，套到其他帳號，不用每個號重調。"),
+    h("p", { class: "muted" }, "把一個帳號在遊戲裡調好的設定（遊戲內「選項」裡的畫面、音效、介面與快捷鍵，還有隊伍語音的開關與按鍵說話的鍵）存一份，套到其他帳號，不用每個號重調。"),
     h("ol", { class: "muted steps" },
       h("li", {}, "登入調好設定的帳號、開著 LoL，在那筆的「更多 → 存成我的遊戲設定」。"),
       h("li", {}, "切到別的帳號、開著 LoL，在那筆的「更多 → 套用我的遊戲設定」。"),
       h("li", {}, "開了遊戲才發現沒套用：先退出遊戲，套用後再按 LoL 的「重新連線」。")),
     // 「關掉 LoL 再開也還在」是 2026-11-19 實測（決策 G8）；換帳號登入後還在不在沒驗過，照 G5 先請人換號後再套用
     h("p", { class: "muted" }, "套用是把設定寫進 LoL 的設定檔、請 LoL 馬上讀進去（每場打完它自己也會讀一次），關掉 LoL 再開也還在；開局鎖定視角、聊天這類設定也一起套用。換帳號登入時 LoL 會從 Riot 下載那個帳號的設定，所以換號登入後請再套用一次。已設定快速登入的帳號，套用前會先備份它原本的設定（已經一樣就不動），可以在「更多」還原；還沒設定快速登入的不會備份。"),
+    h("p", { class: "muted" }, "隊伍語音只存跟著帳號走的：自動加入、麥克風模式、進語音時先靜音、按鍵說話的鍵。麥克風、音量與靈敏度是這台電腦的設定，不會動。改到「進語音時先靜音」時，LoL 可能順便改掉麥克風目前的靜音，進語音前看一下。"),
     h("details", { class: "optional" }, h("summary", {}, "存的是哪個檔"),
-      h("p", { class: "muted" }, "LoL 安裝資料夾裡的 Config\\PersistedSettings.json，整個檔原樣存一份（沒有加密）；套用時只改其中 LoL 開放修改的設定。只存一份，再存會蓋掉上一份。")),
+      h("p", { class: "muted" }, "LoL 安裝資料夾裡的 Config\\PersistedSettings.json，整個檔原樣存一份（沒有加密）；套用時只改其中 LoL 開放修改的設定。只存一份，再存會蓋掉上一份。隊伍語音不在這個檔裡，是從 LoL 客戶端讀的，一起存著。")),
     h("ul", { class: "backups" }, S.status?.game_settings
       ? h("li", {},
         h("span", { class: "grow" }, `從${gameSettingsSource(S.status.game_settings)}存的`, h("span", { class: "muted" }, ` · ${toMinute(S.status.game_settings.captured_at)}`)),
-        h("button", { type: "button", onclick: () => clearGameSettings() }, "刪除"))
+        h("button", { type: "button", onclick: () => clearGameSettings() }, "刪除"),
+        S.status.game_settings.voice === false ? h("span", { class: "hint" }, "這份沒有隊伍語音設定；登入原本那個帳號重新存一次就會有。") : null)
       : h("li", { class: "muted" }, "還沒存過")),
     gameSettingsLocation(),
     h("h3", {}, "手機"),

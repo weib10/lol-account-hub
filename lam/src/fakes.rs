@@ -1,15 +1,15 @@
 // 測試用的外部世界：可程式化的 Riot 客戶端、作業系統、金鑰保護與時鐘。
 // 正式版不會用到；放在 lib 裡讓整合測試（tests/）也能用。
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::model::GameBan;
 use crate::platform::{
     AccountStatus, ChatLimit, ClientState, Clock, FromLeague, Identity, Keystore, LeaguePatch, LeagueSettings,
     LeagueState, OsPlatform, PatchError, PresenceResult, RankedStats, RiotPlatform, SettingsKind, SettingsRead, Timing,
-    Wallet, Warnings,
+    VoiceSettings, Wallet, Warnings,
 };
 
 /// 設定檔裡的一項：(檔名 `Game.cfg`／`Input.ini`, 區段, 名稱)
@@ -138,6 +138,9 @@ fn write_from_memory(s: &mut FakeRiotState, puuid: &str, always: bool) {
 /// 讀 LoL 途中對客戶端做的事（見 `FakeRiotState::during_league_read`）
 pub type LeagueReadHook = Box<dyn FnOnce(&mut FakeRiotState) + Send>;
 
+/// 查其他帳號牌位時對客戶端做的事（見 `FakeRiotState::during_ranked_others`）
+pub type RankedOthersHook = Arc<dyn Fn(&str, &mut FakeRiotState) + Send + Sync>;
+
 /// 讀登入狀態檔之前跑的事（見 `FakeRiotState::during_session_read`）
 pub type SessionReadHook = Box<dyn FnOnce() + Send>;
 
@@ -164,6 +167,10 @@ pub struct FakeRiotState {
     pub client_override_next: Option<ClientState>,
     pub other_game: Option<String>,
     pub ranked: Result<RankedStats, String>,
+    /// 登入著別的帳號時查得到的牌位（puuid → 牌位）；不在表裡的查不到
+    pub ranked_others: HashMap<String, RankedStats>,
+    /// 每次查其他帳號的牌位、回傳之前先跑：模擬查到一半切了帳號
+    pub during_ranked_others: Option<RankedOthersHook>,
     pub status: Result<AccountStatus, String>,
     pub shutdown_error: Option<String>,
     /// 模擬要求開 LoL 失敗
@@ -216,6 +223,12 @@ pub struct FakeRiotState {
     pub settings_patch_error: Option<(Option<SettingsKind>, PatchError)>,
     /// LoL 自己的設定檔（它載入、寫回的那份）；None 是自動找到的那份（`persisted_settings_default`）
     pub league_file: Option<std::path::PathBuf>,
+    /// 各帳號的隊伍語音設定；沒設的帳號讀不到語音設定
+    pub league_voice: HashMap<String, VoiceSettings>,
+    /// 寫語音設定失敗：怎麼失敗。`Unconfirmed` 時照樣寫進去
+    pub voice_patch_error: Option<PatchError>,
+    /// 寫了語音設定，快捷鍵裡那份按鍵說話的鍵卻一直沒跟上
+    pub voice_shortcuts_stall: bool,
     /// 各帳號在 LoL 記憶體裡、LCU 沒開放的設定（(檔名, 區段, 名稱) → 字串值）。第一次碰到這個帳號時從設定檔載入
     pub league_local: HashMap<String, BTreeMap<FileKey, serde_json::Value>>,
     /// 請 LoL 重讀設定檔失敗：怎麼失敗。`Unconfirmed` 時照樣重讀（模擬送到了卻沒能確認）
@@ -245,6 +258,8 @@ impl Default for FakeRiot {
                 login_screen_until: None,
                 other_game: None,
                 ranked: Err("LoL 尚未開啟".into()),
+                ranked_others: HashMap::new(),
+                during_ranked_others: None,
                 status: Err("LoL 尚未開啟".into()),
                 shutdown_error: None,
                 open_league_error: None,
@@ -270,6 +285,9 @@ impl Default for FakeRiot {
                 league_puuid_override: None,
                 settings_patch_error: None,
                 league_file: None,
+                league_voice: HashMap::new(),
+                voice_patch_error: None,
+                voice_shortcuts_stall: false,
                 league_local: HashMap::new(),
                 settings_reload_error: None,
                 league_flush_stalls: false,
@@ -492,6 +510,17 @@ impl RiotPlatform for FakeRiot {
         self.league_read(|s| s.ranked.clone())
     }
 
+    fn ranked_stats_of(&self, puuid: &str) -> Result<FromLeague<RankedStats>, String> {
+        let mut s = self.s();
+        if let Some(hook) = s.during_ranked_others.clone() {
+            hook(puuid, &mut s);
+        }
+        let data = s.ranked_others.get(puuid).cloned().ok_or_else(|| "排位資料回應 404".to_string())?;
+        let signed_in = s.signed_in.as_ref().map(|id| id.puuid.clone()).ok_or("LoL 沒有登入")?;
+        let lcu = s.league_puuid_override.clone().unwrap_or(signed_in);
+        Ok(FromLeague { puuid: lcu, data })
+    }
+
     fn account_status(&self) -> Result<FromLeague<AccountStatus>, String> {
         self.league_read(|s| s.status.clone())
     }
@@ -589,6 +618,56 @@ impl RiotPlatform for FakeRiot {
         fail.map_or(Ok(()), Err)
     }
 
+    fn voice_settings(&self) -> Result<FromLeague<VoiceSettings>, String> {
+        let s = self.s();
+        if matches!(s.league, LeagueState::NotRunning) {
+            return Err(crate::platform::LEAGUE_NOT_RUNNING.into());
+        }
+        let signed_in = s.signed_in.as_ref().map(|id| id.puuid.clone()).ok_or("LoL 沒有登入")?;
+        let puuid = s.league_puuid_override.clone().unwrap_or(signed_in);
+        let data = s.league_voice.get(&puuid).cloned().ok_or("讀不到 LoL 的語音設定")?;
+        Ok(FromLeague { puuid, data })
+    }
+
+    fn patch_voice_settings(&self, puuid: &str, changes: &VoiceSettings) -> Result<(), PatchError> {
+        let mut s = self.s();
+        s.calls.push("patch_voice".into());
+        let fail = s.voice_patch_error.clone();
+        if let Some(e @ PatchError::NotSent(_)) = &fail {
+            return Err(e.clone());
+        }
+        let lcu = s.league_puuid_override.clone().or_else(|| s.signed_in.as_ref().map(|id| id.puuid.clone()));
+        if lcu.as_deref() != Some(puuid) {
+            return Err(PatchError::NotSent("LoL 登入的不是這個帳號".into()));
+        }
+        ensure_local(&mut s, puuid);
+        let ignores = s.league_ignores.clone();
+        for (name, v) in changes {
+            if ignores.iter().any(|(section, n)| section == "lol-premade-voice" && n == name) {
+                continue;
+            }
+            s.league_voice.entry(puuid.to_string()).or_default().insert(name.clone(), v.clone());
+            // 按鍵說話的鍵也換進快捷鍵；別的快捷鍵用了同一個鍵就解除
+            let event = match name.as_str() {
+                "pushToTalkKey" => "evtPushToTalk",
+                "pushToTalkTeamKey" => "evtPushToTalkTeam",
+                _ => continue,
+            };
+            if s.voice_shortcuts_stall {
+                continue;
+            }
+            let settings = s.league_settings.entry(puuid.to_string()).or_insert_with(empty_settings);
+            if let Some(events) = settings.input.get_mut("GameEvents").and_then(serde_json::Value::as_object_mut) {
+                for (_, taken) in events.iter_mut().filter(|(_, x)| *x == v && v != "[<Unbound>]") {
+                    *taken = serde_json::json!("[<Unbound>]");
+                }
+                events.insert(event.to_string(), v.clone());
+            }
+        }
+        write_from_memory(&mut s, puuid, true);
+        fail.map_or(Ok(()), Err)
+    }
+
     fn reload_game_settings(&self, puuid: &str) -> Result<(), PatchError> {
         let mut s = self.s();
         s.calls.push("reload".into());
@@ -614,7 +693,9 @@ impl RiotPlatform for FakeRiot {
                     local.insert(key, value);
                     continue;
                 };
-                if ignores.iter().any(|(is, ik)| *is == key.1 && *ik == key.2) {
+                // 按鍵說話的鍵以語音設定為準：從設定檔改會被換回去
+                let voice_key = s.league_voice.contains_key(puuid) && key.2.starts_with("evtPushToTalk");
+                if voice_key || ignores.iter().any(|(is, ik)| *is == key.1 && *ik == key.2) {
                     continue;
                 }
                 let part = if key.0 == "Game.cfg" { &mut lcu.game } else { &mut lcu.input };

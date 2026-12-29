@@ -1,4 +1,4 @@
-// 牌位同步：只同步目前登入且已連結的帳號。單雙與彈性各自寫入；失敗只記錯誤，不動舊值與成功時間。
+// 牌位同步：同步目前登入且已連結的帳號，順便更新同伺服器其他帳號的牌位（見 `sync_others`）。單雙與彈性各自寫入；失敗只記錯誤，不動舊值與成功時間。
 // 觸發點：切帳完成、LoL 客戶端開起來、賽後（gameflow 進入 EndOfGame）、使用者手動。
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -225,9 +225,151 @@ pub fn sync_current(app: &App, record_error: bool) -> AppResult<SyncOutcome> {
     Ok(outcome)
 }
 
+/// 用目前登入的 LoL 查同伺服器其他帳號的牌位，不必切過去。回傳更新了幾筆。
+/// 沒讀到就維持原樣、不記錯誤：這是順便做的，那個帳號自己登入時照常同步。
+/// 每一筆查之前、查之後都核對還是同一個登入與區服；切帳進行中就停，避免把新客戶端的結果寫進舊的那次。
+pub fn sync_others(app: &App) -> AppResult<usize> {
+    if app.job().is_some_and(|j| !j.finished()) {
+        return Ok(0);
+    }
+    let ClientState::SignedIn(id) = app.riot.client_state() else {
+        return Ok(0);
+    };
+    let Some(region) = id.region.filter(|r| !r.is_empty()) else { return Ok(0) };
+    let others: Vec<String> = app
+        .store()
+        .list()?
+        .into_iter()
+        .filter(|a| a.region.as_ref().is_some_and(|r| r.trim().eq_ignore_ascii_case(region.trim())))
+        .filter_map(|a| a.session.map(|s| s.puuid))
+        .filter(|p| *p != id.puuid)
+        .collect();
+    let mut updated = 0;
+    for puuid in others {
+        // 切帳進行中、或登入者／區服已經不是開始時那個：後面的查詢會走新客戶端，停下來，已寫入的維持原樣
+        if !same_login(app, &id.puuid, &region) {
+            break;
+        }
+        // 跟 `sync_current` 一樣先問 LoL 再拿 store 鎖，寫入前逐項比先後
+        let seq = app.league_reads.start();
+        let Ok(read) = app.riot.ranked_stats_of(&puuid) else {
+            if !same_login(app, &id.puuid, &region) {
+                break;
+            }
+            continue;
+        };
+        // 查的途中切了帳號，或 LCU 登入的不是 Riot Client 那個帳號：這筆不能寫
+        if read.puuid != id.puuid || !same_login(app, &id.puuid, &region) {
+            break;
+        }
+        let read = read.data;
+        let store = app.store();
+        let Some(mut account) = store.find_by_puuid(&puuid)? else { continue };
+        let now = app.now();
+        let mut fields = Vec::new();
+        for (field, snapshot, result) in
+            [("rank_solo", &mut account.rank_solo, read.solo), ("rank_flex", &mut account.rank_flex, read.flex)]
+        {
+            // 空的分不出是未定級還是 LoL 沒給（2026-12-29 實機有一筆保存著白銀、查到是空的），不拿來蓋掉保存的
+            let Ok(Some(mut value)) = result else { continue };
+            if app.league_reads.superseded(field, &puuid, seq) || lags_behind(snapshot, &value, now) {
+                continue;
+            }
+            value.losses = losses_still_true(snapshot, &value);
+            apply(snapshot, &Ok(Some(value)), now, false);
+            fields.push(field);
+        }
+        if fields.is_empty() {
+            continue;
+        }
+        account.updated_at = now;
+        store.save(&account)?;
+        for field in fields {
+            app.league_reads.wrote(field, &puuid, seq);
+        }
+        app.changed(&store, vec![account.id]);
+        updated += 1;
+    }
+    Ok(updated)
+}
+
+/// 還是開始查其他帳號時的那個登入、同一個區服，而且沒有切帳在跑
+fn same_login(app: &App, puuid: &str, region: &str) -> bool {
+    if app.job().is_some_and(|j| !j.finished()) {
+        return false;
+    }
+    match app.riot.client_state() {
+        ClientState::SignedIn(now) => {
+            now.puuid == puuid && now.region.as_ref().is_some_and(|r| r.trim().eq_ignore_ascii_case(region.trim()))
+        }
+        _ => false,
+    }
+}
+
+/// 一天內才讀過的保存值，這次查到的比較舊就不寫。
+/// 同一季勝場只會變多：勝場變少就是 LoL 還沒跟上。
+/// 敗場被拿掉了，輸掉或衰退時勝場可以不變、牌位只會往下（或不動）。勝場相同、這次牌位卻比較高，也是還沒跟上。
+/// 隔更久才變少或變低的當成換季
+fn lags_behind(saved: &RankSnapshot, read: &RankValue, now: i64) -> bool {
+    let recent = saved.synced_at.is_some_and(|t| now - t < 86_400_000);
+    if !recent {
+        return false;
+    }
+    if matches!((saved.wins, read.wins), (Some(saved), Some(read)) if read < saved) {
+        return true;
+    }
+    matches!((saved.wins, read.wins), (Some(saved), Some(read)) if read == saved) && rank_above(read, saved)
+}
+
+/// 這次讀到的牌位比保存的高（牌位、階級或 LP）。用三欄比，不用加總：大師以上 LP 可以超過 400，加總會跨到下一個牌位
+fn rank_above(read: &RankValue, saved: &RankSnapshot) -> bool {
+    let Some(now) = rank_key(&read.tier, read.division.as_deref(), read.lp) else { return false };
+    let (Some(tier), Some(lp)) = (saved.tier.as_deref(), saved.lp) else { return false };
+    rank_key(tier, saved.division.as_deref(), lp).is_some_and(|was| now > was)
+}
+
+fn rank_key(tier: &str, division: Option<&str>, lp: i32) -> Option<(usize, usize, i32)> {
+    let t = crate::model::TIERS.iter().position(|x| *x == tier)?;
+    if matches!(tier, "MASTER" | "GRANDMASTER" | "CHALLENGER") {
+        return Some((t, 0, lp));
+    }
+    let d = crate::model::DIVISIONS.iter().position(|x| Some(*x) == division)?;
+    Some((t, d, lp))
+}
+
+/// LoL 不給別人的敗場。牌位、LP、勝場都跟保存的一樣，就當成之後沒打過、保存的敗場還對；
+/// 0 LP 輸掉可能什麼都不變，所以 0 LP 不算。其他情況留空，畫面就不顯示勝敗與勝率
+fn losses_still_true(saved: &RankSnapshot, read: &RankValue) -> Option<u32> {
+    let same = read.lp > 0
+        && saved.lp == Some(read.lp)
+        && saved.tier.as_ref() == Some(&read.tier)
+        && saved.division == read.division
+        && read.wins.is_some()
+        && saved.wins == read.wins;
+    saved.losses.filter(|_| same)
+}
+
+/// 在背景更新其他帳號的牌位；已經有一次在跑就不再跑
+pub fn request_sync_others(app: &Arc<App>) {
+    if app.syncing_others.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        // 中途 panic 也要放開，不然之後都不會再更新
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sync_others(&app)));
+        app.syncing_others.store(false, Ordering::SeqCst);
+        match result {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => crate::log(&format!("更新其他帳號的牌位失敗：{}", e.message)),
+            Err(_) => crate::log("更新其他帳號的牌位時發生內部錯誤"),
+        }
+    });
+}
+
 /// 在背景跑 `attempt(app, last)`，回 true 就停；否則以加倍間隔重試，有上限。牌位與帳號狀態共用。
 /// `last` 是最後一次嘗試：這次才把錯誤記下來，避免畫面閃出暫時性錯誤。
-pub(crate) fn retry_in_background(app: &Arc<App>, attempt: impl Fn(&App, bool) -> bool + Send + 'static) {
+pub(crate) fn retry_in_background(app: &Arc<App>, attempt: impl Fn(&Arc<App>, bool) -> bool + Send + 'static) {
     let app = app.clone();
     std::thread::spawn(move || {
         let retries = app.timing.rank_retries;
@@ -247,13 +389,21 @@ pub(crate) fn retry_in_background(app: &Arc<App>, attempt: impl Fn(&App, bool) -
 pub fn request_sync(app: &Arc<App>, expect_change: bool) {
     // (牌位動過, 勝敗動過)
     let seen = std::cell::Cell::new((false, false));
+    let others = std::cell::Cell::new(false);
     retry_in_background(app, move |app, last| match sync_current(app, last) {
         Ok(o) => {
             let (rank_before, record_before) = seen.get();
             let (rank, record) = (rank_before || o.changed, record_before || o.record_changed);
             seen.set((rank, record));
             let reflected = rank && (record || !o.record_tracked) || record_before;
-            o.banned || o.solo_ok && o.flex_ok && (reflected || !expect_change) && !o.superseded && !o.decay_unread
+            let done =
+                o.banned || o.solo_ok && o.flex_ok && (reflected || !expect_change) && !o.superseded && !o.decay_unread;
+            // 登入或 LoL 剛開：自己的讀到了，LoL 就查得到別人的。賽後只有自己的會變，不查
+            if !expect_change && !others.get() && o.solo_ok && o.flex_ok {
+                others.set(true);
+                request_sync_others(app);
+            }
+            done
         }
         Err(e) => e.kind == ErrorKind::Conflict,
     });
@@ -297,5 +447,64 @@ pub fn game_tick(app: &Arc<App>) {
             crate::status::request_sync(app);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Decay, RankState};
+
+    fn ranked(lp: i32, wins: u32) -> RankSnapshot {
+        RankSnapshot {
+            state: RankState::Ranked,
+            tier: Some("EMERALD".into()),
+            division: Some("III".into()),
+            lp: Some(lp),
+            wins: Some(wins),
+            losses: Some(9),
+            synced_at: Some(1_000),
+            ..Default::default()
+        }
+    }
+
+    fn read(lp: i32, wins: u32) -> RankValue {
+        RankValue {
+            tier: "EMERALD".into(),
+            division: Some("III".into()),
+            lp,
+            wins: Some(wins),
+            losses: None,
+            decay: Decay::None,
+        }
+    }
+
+    #[test]
+    fn a_same_day_lookup_with_fewer_wins_or_a_higher_rank_at_the_same_wins_is_stale() {
+        let saved = ranked(20, 10);
+        assert!(lags_behind(&saved, &read(40, 9), 1_000));
+        assert!(lags_behind(&saved, &read(40, 10), 1_000), "a loss can leave wins unchanged and drop LP");
+        assert!(!lags_behind(&saved, &read(8, 10), 1_000), "same wins and lower LP is a new loss or decay");
+        assert!(!lags_behind(&saved, &read(40, 11), 1_000), "more wins is a new game");
+        assert!(!lags_behind(&saved, &read(40, 10), 1_000 + 86_400_000), "after a day a higher LP is kept");
+    }
+
+    #[test]
+    fn apex_lp_does_not_spill_into_the_next_tier() {
+        let gm = RankSnapshot {
+            state: RankState::Ranked,
+            tier: Some("GRANDMASTER".into()),
+            division: None,
+            lp: Some(200),
+            wins: Some(10),
+            synced_at: Some(1_000),
+            ..Default::default()
+        };
+        let master = RankValue { tier: "MASTER".into(), division: None, lp: 700, wins: Some(10), ..Default::default() };
+        assert!(!rank_above(&master, &gm), "MASTER 700 is below GRANDMASTER 200");
+        let diamond =
+            RankSnapshot { tier: Some("DIAMOND".into()), division: Some("I".into()), lp: Some(100), ..gm.clone() };
+        let master0 = RankValue { tier: "MASTER".into(), division: None, lp: 0, wins: Some(10), ..Default::default() };
+        assert!(rank_above(&master0, &diamond), "MASTER 0 is above DIAMOND I 100");
     }
 }

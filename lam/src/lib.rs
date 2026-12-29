@@ -16,6 +16,7 @@ pub mod status;
 pub mod store;
 pub mod switch;
 pub mod vault;
+pub mod voice_settings;
 #[cfg(windows)]
 pub mod win;
 

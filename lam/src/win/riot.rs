@@ -21,7 +21,7 @@ use crate::model::{Decay, GameBan, Penalty, RankValue, TIERS};
 use crate::platform::{
     AccountStatus, ChatLimit, ClientState, Clock, FromLeague, Identity, LEAGUE_NOT_RUNNING, LeaguePatch,
     LeagueSettings, LeagueState, NO_LEAGUE_LOCKFILE, PatchError, RankedStats, RiotPlatform, SettingsKind, SettingsRead,
-    SystemClock, Wallet, Warnings,
+    SystemClock, VoiceSettings, Wallet, Warnings,
 };
 
 const RIOT_SERVICES: &str = "RiotClientServices.exe";
@@ -34,6 +34,8 @@ const LEAGUE_CLIENT_PROCS: [&str; 4] =
     [LEAGUE_UI_PROCS[0], LEAGUE_UI_PROCS[1], LEAGUE_UI_PROCS[2], "LeagueCrashHandler64.exe"];
 /// 背景服務跑超過這麼久、還是沒有任何視窗，才當成只剩背景服務（剛啟動的客戶端幾秒內就會出視窗）
 const BACKGROUND_AFTER: Duration = Duration::from_secs(20);
+/// 帳號的隊伍語音設定
+const VOICE_ACCOUNT: &str = "/lol-settings/v2/account/LCUPreferences/lol-premade-voice";
 const LEAGUE_GAME: &str = "League of Legends.exe";
 const SETTINGS_FILE: &str = "PersistedSettings.json";
 const OTHER_GAMES: [(&str, &str); 2] = [("VALORANT-Win64-Shipping.exe", "VALORANT"), ("LoR.exe", "符文大地傳說")];
@@ -431,6 +433,17 @@ fn parse_queue(map: &Value, queue: &str) -> Result<Option<RankValue>, String> {
     Ok(Some(RankValue { tier, division, lp, wins: count("wins"), losses: count("losses"), decay }))
 }
 
+/// 別人的牌位。敗場一律回 0、`warnings` 是空的（2026-12-29 台服實機），先拿掉，免得當成真的
+fn others_ranks(mut v: Value) -> Result<RankedStats, String> {
+    let map = v.get_mut("queueMap").and_then(Value::as_object_mut).ok_or("排位資料缺少 queueMap")?;
+    for queue in map.values_mut().filter_map(Value::as_object_mut) {
+        queue.remove("losses");
+        queue.remove("warnings");
+    }
+    let map = &v["queueMap"];
+    Ok(RankedStats { solo: parse_queue(map, "RANKED_SOLO_5x5"), flex: parse_queue(map, "RANKED_FLEX_SR") })
+}
+
 /// 還有幾天開始扣分（`warnings.daysUntilDecay`）。鑽石以上才會衰退；負數是不會扣；缺這個數字是還沒載入
 fn decay_of(tier: &str, entry: &Value) -> Decay {
     if !matches!(tier, "DIAMOND" | "MASTER" | "GRANDMASTER" | "CHALLENGER") {
@@ -693,6 +706,23 @@ impl RiotPlatform for WinRiot {
         Ok(FromLeague { puuid: before, data })
     }
 
+    fn ranked_stats_of(&self, puuid: &str) -> Result<FromLeague<RankedStats>, String> {
+        if running(&["LeagueClientUx.exe", "LeagueClient.exe"]).is_empty() {
+            return Err(LEAGUE_NOT_RUNNING.into());
+        }
+        let lock = self.league_lock().ok_or(NO_LEAGUE_LOCKFILE)?;
+        // 跟自己的牌位一樣：前後各問一次 LCU 登入者，兩次一樣才收。呼叫端再核對這個 puuid 就是 Riot Client 登入的那個
+        let before = self.summoner(&lock)?;
+        let data = match self.get(&lock, &format!("/lol-ranked/v1/ranked-stats/{puuid}"))? {
+            (200, v) => others_ranks(v)?,
+            (s, _) => return Err(format!("排位資料回應 {s}")),
+        };
+        if self.summoner(&lock)? != before {
+            return Err("讀取途中 LoL 換了登入的帳號".into());
+        }
+        Ok(FromLeague { puuid: before, data })
+    }
+
     fn login_banned(&self) -> bool {
         if running(&["LeagueClientUx.exe", "LeagueClient.exe"]).is_empty() {
             return false;
@@ -821,6 +851,50 @@ impl RiotPlatform for WinRiot {
         }
     }
 
+    fn voice_settings(&self) -> Result<FromLeague<VoiceSettings>, String> {
+        let lock = self.league_lock().ok_or(NO_LEAGUE_LOCKFILE)?;
+        let puuid = self.summoner(&lock)?;
+        // 剛寫過語音設定時偶爾會有一次讀不到（2026-12-28 實測）：隔一下再讀
+        let read = |path: &str| {
+            for wait in [0, 200, 400] {
+                std::thread::sleep(Duration::from_millis(wait));
+                match self.get(&lock, path) {
+                    Ok((200, v)) if v.is_object() => return v,
+                    // 帳號從沒存過語音設定
+                    Ok((404, _)) if path == VOICE_ACCOUNT => return Value::Null,
+                    _ => {}
+                }
+            }
+            Value::Null
+        };
+        let data = crate::platform::voice_settings_from(&read(VOICE_ACCOUNT), &read("/lol-premade-voice/v1/settings"));
+        if data.is_empty() {
+            return Err("讀不到 LoL 的語音設定".into());
+        }
+        if self.summoner(&lock)? != puuid {
+            return Err("讀取途中 LoL 換了登入的帳號".into());
+        }
+        Ok(FromLeague { puuid, data })
+    }
+
+    fn patch_voice_settings(&self, puuid: &str, changes: &VoiceSettings) -> Result<(), PatchError> {
+        let lock = self.league_lock().ok_or_else(|| PatchError::NotSent(NO_LEAGUE_LOCKFILE.into()))?;
+        if self.summoner(&lock).map_err(PatchError::NotSent)? != puuid {
+            return Err(PatchError::NotSent("LoL 登入的不是這個帳號".into()));
+        }
+        // 實測只送要改的項目，帳號裡其他項目會留著；直接 PATCH 正在用的那份回 405
+        let body = serde_json::json!({ "schemaVersion": 1, "data": changes });
+        let status = self.patch(&lock, VOICE_ACCOUNT, &body).map_err(PatchError::Unconfirmed)?;
+        if status >= 300 {
+            return Err(PatchError::NotSent(format!("LoL 回應 {status}")));
+        }
+        match self.summoner(&lock) {
+            Ok(p) if p == puuid => Ok(()),
+            Ok(_) => Err(PatchError::Unconfirmed("寫入途中 LoL 換了登入的帳號".into())),
+            Err(e) => Err(PatchError::Unconfirmed(e)),
+        }
+    }
+
     fn reload_game_settings(&self, puuid: &str) -> Result<(), PatchError> {
         let lock = self.league_lock().ok_or_else(|| PatchError::NotSent(NO_LEAGUE_LOCKFILE.into()))?;
         if self.summoner(&lock).map_err(PatchError::NotSent)? != puuid {
@@ -912,6 +986,20 @@ mod tests {
             Ok(Some(RankValue { tier: "MASTER".into(), lp: 120, decay: Decay::Unread, ..Default::default() }))
         );
         assert!(parse_queue(&map, "ODD").is_err());
+    }
+
+    #[test]
+    fn another_accounts_rank_has_no_losses_or_decay() {
+        let read = others_ranks(json!({ "queueMap": {
+            "RANKED_SOLO_5x5": { "tier": "DIAMOND", "division": "IV", "leaguePoints": 12, "wins": 133, "losses": 0,
+                                 "warnings": { "daysUntilDecay": -1 } },
+            "RANKED_FLEX_SR": { "tier": "", "division": "NA", "leaguePoints": 0, "wins": 0, "losses": 0 },
+        } }))
+        .unwrap();
+        let solo = read.solo.unwrap().unwrap();
+        assert_eq!((solo.lp, solo.wins, solo.losses, solo.decay), (12, Some(133), None, Decay::Unread));
+        assert_eq!(read.flex, Ok(None));
+        assert!(others_ranks(json!({ "errorCode": "RPC_ERROR" })).is_err());
     }
 
     #[test]

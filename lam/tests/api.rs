@@ -9,8 +9,10 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use lam::app::{App, Deps};
 use lam::fakes::{self, FakeClock, FakeKeystore, FakeOs, FakeRiot, identity};
-use lam::model::RankValue;
-use lam::platform::{ClientState, LeaguePatch, LeagueSettings, LeagueState, PatchError, PresenceResult, RankedStats};
+use lam::model::{Decay, RankValue};
+use lam::platform::{
+    ClientState, LeaguePatch, LeagueSettings, LeagueState, PatchError, PresenceResult, RankedStats, VoiceSettings,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -1668,6 +1670,255 @@ async fn manual_sync_is_only_for_a_linked_signed_in_account() {
     assert!(v["error"].as_str().unwrap().contains("連結"));
 }
 
+fn emerald(lp: i32, wins: u32, losses: Option<u32>) -> RankValue {
+    RankValue {
+        tier: "EMERALD".into(),
+        division: Some("III".into()),
+        lp,
+        wins: Some(wins),
+        losses,
+        ..Default::default()
+    }
+}
+
+/// Beta 自己登入讀過一次（鑽石以下、有敗場），再切到 Alpha 登入著
+async fn beta_read_then_alpha_signed_in(h: &H, solo: RankValue, flex: Option<RankValue>) -> (String, String) {
+    h.unlock().await;
+    h.riot.s().league = LeagueState::Phase("None".into());
+    let b = h.linked("Beta", "puuid-b", b"blob-b").await;
+    h.riot.s().ranked = Ok(RankedStats { solo: Ok(Some(solo)), flex: Ok(flex) });
+    h.ok("POST", "/api/sync", None).await;
+    let a = h.linked("Alpha", "puuid-a", b"blob-a").await;
+    h.riot.s().ranked = Ok(RankedStats { solo: Ok(None), flex: Ok(None) });
+    h.clock.advance(60_000);
+    (a, b)
+}
+
+#[tokio::test]
+async fn the_signed_in_client_also_updates_the_other_accounts_ranks() {
+    let h = h();
+    let (_, b) = beta_read_then_alpha_signed_in(&h, emerald(40, 10, Some(9)), Some(emerald(5, 3, Some(2)))).await;
+    // 單雙打過（敗場 LoL 不給）、彈性查到是空的
+    h.riot
+        .s()
+        .ranked_others
+        .insert("puuid-b".into(), RankedStats { solo: Ok(Some(emerald(61, 11, None))), flex: Ok(None) });
+    h.ok("POST", "/api/sync", None).await;
+    for _ in 0..200 {
+        if h.account(&b).await["rank_solo"]["lp"] == 61 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let acc = h.account(&b).await;
+    let solo = &acc["rank_solo"];
+    assert_eq!(
+        (&solo["lp"], &solo["wins"], &solo["synced_at"]),
+        (&json!(61), &json!(11), &json!(T0 + 60_000)),
+        "{acc}"
+    );
+    assert_eq!(solo["losses"], Value::Null, "unknown, not 0 and not the old number");
+    assert_eq!(
+        (&acc["rank_flex"]["lp"], &acc["rank_flex"]["synced_at"]),
+        (&json!(5), &json!(T0)),
+        "blank keeps the saved rank"
+    );
+}
+
+#[tokio::test]
+async fn another_accounts_losses_are_kept_only_while_nothing_was_played() {
+    let h = h();
+    let (_, b) = beta_read_then_alpha_signed_in(&h, emerald(40, 10, Some(9)), Some(emerald(0, 3, Some(2)))).await;
+    h.riot.s().ranked_others.insert(
+        "puuid-b".into(),
+        RankedStats { solo: Ok(Some(emerald(40, 10, None))), flex: Ok(Some(emerald(0, 3, None))) },
+    );
+    assert_eq!(lam::rank::sync_others(&h.app).ok(), Some(1));
+    let acc = h.account(&b).await;
+    assert_eq!(acc["rank_solo"]["losses"], 9, "{acc}");
+    assert_eq!(acc["rank_flex"]["losses"], Value::Null, "a loss at 0 LP changes nothing else");
+}
+
+#[tokio::test]
+async fn another_accounts_decay_countdown_survives_a_rank_read_from_outside() {
+    let h = h();
+    let diamond = |lp, decay| RankValue { tier: "DIAMOND".into(), decay, ..emerald(lp, 10, None) };
+    let (_, b) = beta_read_then_alpha_signed_in(&h, diamond(40, Decay::Days(9)), None).await;
+    h.riot
+        .s()
+        .ranked_others
+        .insert("puuid-b".into(), RankedStats { solo: Ok(Some(diamond(20, Decay::Unread))), flex: Ok(None) });
+    assert_eq!(lam::rank::sync_others(&h.app).ok(), Some(1));
+    let solo = h.account(&b).await["rank_solo"].clone();
+    assert_eq!((&solo["lp"], &solo["decay_days"], &solo["decay_read_at"]), (&json!(20), &json!(9), &json!(T0)));
+}
+
+#[tokio::test]
+async fn a_rank_that_lags_behind_the_accounts_own_last_games_is_not_saved_until_a_day_later() {
+    let h = h();
+    let (_, b) = beta_read_then_alpha_signed_in(&h, emerald(40, 10, Some(9)), None).await;
+    let lagging = RankedStats { solo: Ok(Some(emerald(20, 9, None))), flex: Ok(None) };
+    h.riot.s().ranked_others.insert("puuid-b".into(), lagging);
+    assert_eq!(lam::rank::sync_others(&h.app).ok(), Some(0));
+    let solo = h.account(&b).await["rank_solo"].clone();
+    assert_eq!((&solo["lp"], &solo["wins"], &solo["losses"]), (&json!(40), &json!(10), &json!(9)));
+    // 隔久了還是比較少，就是換季
+    h.clock.advance(86_400_000);
+    assert_eq!(lam::rank::sync_others(&h.app).ok(), Some(1));
+    assert_eq!(h.account(&b).await["rank_solo"]["wins"], 9);
+}
+
+/// 輸掉只扣 LP、勝場不變。一天內讀到比較高的 LP，是 LoL 還沒跟上剛打完的那場，不能蓋掉已存的較新資料
+#[tokio::test]
+async fn a_loss_that_only_drops_lp_is_not_overwritten_by_an_older_lookup() {
+    let h = h();
+    let (_, b) = beta_read_then_alpha_signed_in(&h, emerald(20, 10, Some(10)), None).await;
+    h.riot
+        .s()
+        .ranked_others
+        .insert("puuid-b".into(), RankedStats { solo: Ok(Some(emerald(40, 10, None))), flex: Ok(None) });
+    assert_eq!(lam::rank::sync_others(&h.app).ok(), Some(0));
+    let solo = h.account(&b).await["rank_solo"].clone();
+    assert_eq!((&solo["lp"], &solo["wins"], &solo["losses"]), (&json!(20), &json!(10), &json!(10)));
+    // 真的又讀到比較低的 LP（同一天、勝場不變）要存：那是新的敗場或衰退
+    h.riot
+        .s()
+        .ranked_others
+        .insert("puuid-b".into(), RankedStats { solo: Ok(Some(emerald(8, 10, None))), flex: Ok(None) });
+    assert_eq!(lam::rank::sync_others(&h.app).ok(), Some(1));
+    assert_eq!(h.account(&b).await["rank_solo"]["lp"], 8);
+}
+
+/// 查其他帳號的途中切了帳號：之後的查詢走新登入的客戶端，結果不能寫進任何人
+#[tokio::test]
+async fn switching_accounts_mid_refresh_does_not_save_ranks_looked_up_after_the_switch() {
+    let h = h();
+    h.unlock().await;
+    h.riot.s().league = LeagueState::Phase("None".into());
+    let b = h.linked("Beta", "puuid-b", b"blob-b").await;
+    h.riot.s().ranked = Ok(RankedStats { solo: Ok(Some(emerald(40, 10, Some(9)))), flex: Ok(None) });
+    h.ok("POST", "/api/sync", None).await;
+    let g = h.linked("Gamma", "puuid-g", b"blob-g").await;
+    h.riot.s().ranked = Ok(RankedStats { solo: Ok(Some(emerald(15, 4, Some(3)))), flex: Ok(None) });
+    h.ok("POST", "/api/sync", None).await;
+    h.linked("Alpha", "puuid-a", b"blob-a").await;
+    h.riot.s().ranked = Ok(RankedStats { solo: Ok(None), flex: Ok(None) });
+    h.clock.advance(60_000);
+    h.riot
+        .s()
+        .ranked_others
+        .insert("puuid-b".into(), RankedStats { solo: Ok(Some(emerald(61, 11, None))), flex: Ok(None) });
+    h.riot
+        .s()
+        .ranked_others
+        .insert("puuid-g".into(), RankedStats { solo: Ok(Some(emerald(22, 5, None))), flex: Ok(None) });
+    h.riot.s().during_ranked_others = Some(std::sync::Arc::new(|_, s| {
+        s.during_ranked_others = None;
+        let mut other = identity("puuid-x", "Other#KR");
+        other.region = Some("KR".into());
+        s.signed_in = Some(other);
+    }));
+    assert_eq!(lam::rank::sync_others(&h.app).ok(), Some(0));
+    assert_eq!(h.account(&b).await["rank_solo"]["lp"], 40, "lookup finished after the switch");
+    assert_eq!(h.account(&g).await["rank_solo"]["lp"], 15, "later lookups used the new login");
+}
+
+/// Riot Client 已是 Alpha，LoL 卻還登著別人：查到的牌位不能寫
+#[tokio::test]
+async fn other_account_ranks_are_not_saved_when_league_is_still_on_another_login() {
+    let h = h();
+    let (_, b) = beta_read_then_alpha_signed_in(&h, emerald(40, 10, Some(9)), None).await;
+    h.riot
+        .s()
+        .ranked_others
+        .insert("puuid-b".into(), RankedStats { solo: Ok(Some(emerald(61, 11, None))), flex: Ok(None) });
+    h.riot.s().league_puuid_override = Some("puuid-b".into());
+    assert_eq!(lam::rank::sync_others(&h.app).ok(), Some(0));
+    assert_eq!(h.account(&b).await["rank_solo"]["lp"], 40);
+}
+
+/// 切帳進行中不查其他帳號：客戶端正在關、換人，查到的不能當準
+#[tokio::test]
+async fn other_account_ranks_are_not_refreshed_while_a_switch_is_running() {
+    let h = h();
+    let (_, b) = beta_read_then_alpha_signed_in(&h, emerald(40, 10, Some(9)), None).await;
+    h.riot
+        .s()
+        .ranked_others
+        .insert("puuid-b".into(), RankedStats { solo: Ok(Some(emerald(61, 11, None))), flex: Ok(None) });
+    h.riot.s().shutdown_delay = Duration::from_millis(500);
+    let dest = h.linked("Gamma", "puuid-g", b"blob-g").await;
+    h.riot.sign_in_with(b"blob-a");
+    h.riot.s().league = LeagueState::Phase("None".into());
+    h.ok("POST", "/api/switch", Some(json!({ "account_id": dest }))).await;
+    assert_eq!(lam::rank::sync_others(&h.app).ok(), Some(0));
+    assert_eq!(h.account(&b).await["rank_solo"]["lp"], 40);
+    h.wait_job().await;
+}
+
+#[tokio::test]
+async fn opening_league_updates_the_other_accounts_but_the_end_of_a_game_does_not() {
+    let h = h();
+    let (a, b) = beta_read_then_alpha_signed_in(&h, emerald(40, 10, Some(9)), None).await;
+    // 40 LP／10 勝之後打贏一場：勝場變成 11。勝場不變、LP 變高的是輸掉之後 LoL 還沒跟上，不能當成這次的新資料
+    let others = |lp, wins| RankedStats { solo: Ok(Some(emerald(lp, wins, None))), flex: Ok(None) };
+    h.riot.s().ranked_others.insert("puuid-b".into(), others(61, 11));
+    // 登入中的帳號不從這條路查（查得到也不寫）
+    h.riot.s().ranked_others.insert("puuid-a".into(), others(99, 10));
+    h.riot.s().league = LeagueState::NotRunning;
+    lam::rank::game_tick(&h.app);
+    h.riot.s().league = LeagueState::Phase("None".into());
+    lam::rank::game_tick(&h.app);
+    let lp = async |id: &str, want: i64| {
+        for _ in 0..200 {
+            if h.account(id).await["rank_solo"]["lp"] == want {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        false
+    };
+    assert!(lp(&b, 61).await, "League just opened: Beta is looked up");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_ne!(h.account(&a).await["rank_solo"]["lp"], 99, "the signed-in account is read its own way");
+
+    h.riot.s().ranked_others.insert("puuid-b".into(), others(80, 12));
+    h.riot.s().league = LeagueState::Phase("InProgress".into());
+    lam::rank::game_tick(&h.app);
+    h.riot.s().ranked = Ok(RankedStats { solo: Ok(Some(emerald(77, 5, Some(4)))), flex: Ok(None) });
+    h.riot.s().league = LeagueState::Phase("EndOfGame".into());
+    lam::rank::game_tick(&h.app);
+    assert!(lp(&a, 77).await, "Alpha's own rank after the game");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(h.account(&b).await["rank_solo"]["lp"], 61, "a game changes only the player's own rank");
+}
+
+#[tokio::test]
+async fn a_region_typed_in_lower_case_is_still_the_same_server() {
+    let h = h();
+    let (_, b) = beta_read_then_alpha_signed_in(&h, emerald(40, 10, Some(9)), None).await;
+    let region = h.account(&b).await["region"].as_str().unwrap().to_lowercase();
+    h.ok("PATCH", &format!("/api/accounts/{b}"), Some(json!({ "region": region }))).await;
+    h.riot
+        .s()
+        .ranked_others
+        .insert("puuid-b".into(), RankedStats { solo: Ok(Some(emerald(61, 11, None))), flex: Ok(None) });
+    assert_eq!(lam::rank::sync_others(&h.app).ok(), Some(1));
+}
+
+#[tokio::test]
+async fn accounts_on_another_server_are_not_looked_up() {
+    let h = h();
+    let (_, b) = beta_read_then_alpha_signed_in(&h, emerald(40, 10, Some(9)), None).await;
+    h.riot.s().signed_in.as_mut().unwrap().region = Some("KR".into());
+    h.riot
+        .s()
+        .ranked_others
+        .insert("puuid-b".into(), RankedStats { solo: Ok(Some(emerald(99, 10, None))), flex: Ok(None) });
+    assert_eq!(lam::rank::sync_others(&h.app).ok(), Some(0));
+    assert_eq!(h.account(&b).await["rank_solo"]["lp"], 40);
+}
+
 #[tokio::test]
 async fn end_of_game_triggers_a_rank_sync() {
     let h = h();
@@ -3283,6 +3534,245 @@ async fn applying_backs_up_the_accounts_own_settings_and_they_can_be_restored() 
     h.ok("POST", &format!("/api/accounts/{alt}/lifecycle"), Some(json!({ "to": "Archived" }))).await;
     h.ok("DELETE", &format!("/api/accounts/{alt}"), None).await;
     assert!(h.ok("GET", "/api/status", None).await["game_settings_backups"].get(&alt).is_none());
+}
+
+/// 合成的隊伍語音設定
+fn voice(v: Value) -> VoiceSettings {
+    serde_json::from_value(v).unwrap()
+}
+
+fn main_voice() -> VoiceSettings {
+    voice(json!({ "autoJoin": true, "autoJoinTeamVoice": false, "inputMode": "pushToTalk", "muteOnConnect": false,
+                  "pushToTalkKey": "[c]", "pushToTalkTeamKey": "[z]" }))
+}
+
+fn smurf_voice() -> VoiceSettings {
+    voice(json!({ "autoJoin": false, "autoJoinTeamVoice": false, "inputMode": "voiceActivity", "muteOnConnect": false,
+                  "pushToTalkKey": "[v]", "pushToTalkTeamKey": null }))
+}
+
+/// 主號存好設定（含語音），登入小號：兩邊的語音設定不一樣，按鍵說話的鍵在快捷鍵裡也各有一份
+async fn voice_setup(h: &H) -> (tempfile::TempDir, std::path::PathBuf, String) {
+    h.unlock().await;
+    let (lol, file) = fake_league(h);
+    h.linked("SyntheticOwner", "synthetic-owner", b"synthetic-owner-session").await;
+    h.riot.s().league = LeagueState::Phase("Lobby".into());
+    h.riot.s().league_voice.insert("synthetic-owner".into(), main_voice());
+    let keys = |cast: &str, ptt: &str, team: &str| json!({ "GameEvents": { "evtCastSpell1": cast, "evtPushToTalk": ptt, "evtPushToTalkTeam": team } });
+    std::fs::write(&file, persisted_with(json!({ "General": { "CursorScale": "0.5000" } }), keys("[a]", "[c]", "[z]")))
+        .unwrap();
+    assert_eq!(h.ok("POST", "/api/game-settings/capture", None).await["voice"], true);
+
+    let alt = h.linked("SyntheticSmurf", "synthetic-smurf", b"synthetic-smurf-session").await;
+    h.riot.s().league_voice.insert("synthetic-smurf".into(), smurf_voice());
+    h.riot.s().league_settings.insert(
+        "synthetic-smurf".into(),
+        LeagueSettings { game: json!({ "General": { "CursorScale": 0.5 } }), input: keys("[c]", "[v]", "[<Unbound>]") },
+    );
+    std::fs::write(
+        &file,
+        persisted_with(json!({ "General": { "CursorScale": "0.5000" } }), keys("[c]", "[v]", "[<Unbound>]")),
+    )
+    .unwrap();
+    h.riot.s().calls.clear();
+    (lol, file, alt)
+}
+
+/// 語音先寫、設定檔後寫：小號原本用 C 施放 Q，語音拿走 C 之後，快捷鍵還是要變成存的那樣
+#[tokio::test]
+async fn team_voice_settings_are_saved_compared_applied_and_restored_with_the_game_settings() {
+    let h = h();
+    let (_lol, file, alt) = voice_setup(&h).await;
+    watch(&h);
+    assert_eq!(reminder(&h).await, json!({ "account_id": alt, "count": 5 }));
+    let v = h.ok("GET", "/api/game-settings/differences", None).await;
+    assert_eq!(
+        v["items"],
+        json!([
+            { "file": "input", "section": "GameEvents", "name": "evtCastSpell1", "now": "[c]", "saved": "[a]" },
+            { "file": "voice", "section": "lol-premade-voice", "name": "autoJoin", "now": "false", "saved": "true" },
+            { "file": "voice", "section": "lol-premade-voice", "name": "inputMode", "now": "voiceActivity", "saved": "pushToTalk" },
+            { "file": "voice", "section": "lol-premade-voice", "name": "pushToTalkKey", "now": "[v]", "saved": "[c]" },
+            { "file": "voice", "section": "lol-premade-voice", "name": "pushToTalkTeamKey", "now": null, "saved": "[z]" },
+        ]),
+        "the push-to-talk keys are listed once, as voice settings"
+    );
+
+    let v = h.ok("POST", "/api/game-settings/apply", None).await;
+    assert_eq!((&v["changed"], &v["refused"], &v["unconfirmed"]), (&json!(5), &json!(0), &json!(0)), "{v}");
+    assert_eq!((&v["voice_error"], &v["backed_up"]), (&Value::Null, &json!(true)), "{v}");
+    assert_eq!(h.riot.calls(), ["patch_voice", "reload", "patch_game"], "voice first");
+    assert_eq!(h.riot.s().league_voice["synthetic-smurf"], main_voice());
+    assert_eq!(
+        h.riot.s().league_settings["synthetic-smurf"].input["GameEvents"],
+        json!({ "evtCastSpell1": "[a]", "evtPushToTalk": "[c]", "evtPushToTalkTeam": "[z]" })
+    );
+    assert_eq!(file_value(&file, "Input.ini", "GameEvents", "evtPushToTalk"), "[c]");
+    assert_eq!(reminder(&h).await, Value::Null);
+
+    // 已經一樣：什麼都不送
+    h.riot.s().calls.clear();
+    assert_eq!(h.ok("POST", "/api/game-settings/apply", None).await["changed"], 0);
+    assert!(h.riot.calls().is_empty());
+
+    h.ok("POST", "/api/game-settings/restore", None).await;
+    assert_eq!(h.riot.s().league_voice["synthetic-smurf"], smurf_voice());
+    assert_eq!(h.riot.s().league_settings["synthetic-smurf"].input["GameEvents"]["evtCastSpell1"], "[c]");
+    assert_eq!(h.riot.s().league_settings["synthetic-smurf"].input["GameEvents"]["evtPushToTalk"], "[v]");
+}
+
+/// 語音的值改到了，快捷鍵那份按鍵說話卻一直沒跟上：不能回報全部成功
+#[tokio::test]
+async fn apply_reports_when_push_to_talk_shortcuts_never_catch_up_with_the_voice_settings() {
+    let h = h();
+    let (_lol, _file, _alt) = voice_setup(&h).await;
+    h.riot.s().voice_shortcuts_stall = true;
+    let v = h.ok("POST", "/api/game-settings/apply", None).await;
+    assert_eq!(h.riot.s().league_voice["synthetic-smurf"]["pushToTalkKey"], "[c]");
+    assert_eq!(h.riot.s().league_settings["synthetic-smurf"].input["GameEvents"]["evtPushToTalk"], "[v]");
+    assert_ne!(
+        (&v["changed"], &v["refused"], &v["unconfirmed"]),
+        (&json!(5), &json!(0), &json!(0)),
+        "shortcut copy never followed: {v}"
+    );
+    assert!(v["unconfirmed"].as_u64().unwrap_or(0) > 0 || v["refused"].as_u64().unwrap_or(0) > 0, "{v}");
+}
+
+/// 另一項語音沒改到時，按鍵說話的快捷鍵沒跟上仍要算沒能確認
+#[tokio::test]
+async fn a_refused_voice_item_does_not_hide_push_to_talk_shortcuts_that_never_caught_up() {
+    let h = h();
+    let (_lol, _file, _alt) = voice_setup(&h).await;
+    h.riot.s().league_ignores = vec![("lol-premade-voice".into(), "autoJoin".into())];
+    h.riot.s().voice_shortcuts_stall = true;
+    let v = h.ok("POST", "/api/game-settings/apply", None).await;
+    assert!(v["unconfirmed"].as_u64().unwrap_or(0) > 0, "{v}");
+    assert_eq!(h.riot.s().league_settings["synthetic-smurf"].input["GameEvents"]["evtPushToTalk"], "[v]");
+}
+
+/// 還原時語音寫不回去：設定檔仍要把原本的按鍵說話的鍵寫回去，畫面也要說語音沒還原
+#[tokio::test]
+async fn restore_puts_push_to_talk_keys_back_when_the_voice_restore_fails() {
+    let h = h();
+    let (_lol, file, _alt) = voice_setup(&h).await;
+    h.ok("POST", "/api/game-settings/apply", None).await;
+    assert_eq!(file_value(&file, "Input.ini", "GameEvents", "evtPushToTalk"), "[c]");
+    h.riot.s().voice_patch_error = Some(PatchError::NotSent("LoL 回應 500".into()));
+    let v = h.ok("POST", "/api/game-settings/restore", None).await;
+    assert_eq!(v["voice_error"], "LoL 回應 500", "{v}");
+    assert_eq!(v["refused"], 0, "keys written back through shortcuts are not a refusal: {v}");
+    assert_eq!(h.riot.s().league_voice["synthetic-smurf"], main_voice(), "voice write failed, applied values stay");
+    assert_eq!(
+        h.riot.s().league_settings["synthetic-smurf"].input["GameEvents"]["evtPushToTalk"],
+        "[v]",
+        "original push-to-talk must come back even when voice restore failed"
+    );
+    assert_eq!(h.riot.s().league_settings["synthetic-smurf"].input["GameEvents"]["evtPushToTalkTeam"], "[<Unbound>]");
+    assert_eq!(file_value(&file, "Input.ini", "GameEvents", "evtPushToTalk"), "[v]");
+}
+
+#[tokio::test]
+async fn only_the_voice_settings_differing_still_leaves_a_backup_to_restore() {
+    let h = h();
+    let (_lol, file, alt) = voice_setup(&h).await;
+    h.ok("POST", "/api/game-settings/apply", None).await;
+    let other = h.linked("SyntheticThird", "synthetic-third", b"synthetic-third-session").await;
+    let same = h.riot.s().league_settings["synthetic-smurf"].clone();
+    h.riot.s().league_settings.insert("synthetic-third".into(), same);
+    let mut own = main_voice();
+    own.insert("autoJoin".into(), json!(false));
+    h.riot.s().league_voice.insert("synthetic-third".into(), own.clone());
+    let v = h.ok("POST", "/api/game-settings/apply", None).await;
+    assert_eq!((&v["changed"], &v["backed_up"]), (&json!(1), &json!(true)), "{v}");
+    let backups = h.ok("GET", "/api/status", None).await["game_settings_backups"].clone();
+    assert!(backups.get(&other).is_some() && backups.get(&alt).is_some(), "{backups}");
+    assert_eq!(h.ok("POST", "/api/game-settings/restore", None).await["changed"], 1);
+    assert_eq!(h.riot.s().league_voice["synthetic-third"], own);
+    assert_eq!(file_value(&file, "Input.ini", "GameEvents", "evtCastSpell1"), "[a]");
+}
+
+#[tokio::test]
+async fn voice_problems_do_not_stop_the_other_settings_and_what_league_refuses_is_not_asked_again() {
+    let h = h();
+    let (_lol, _file, alt) = voice_setup(&h).await;
+    // LoL 拒絕語音：其他設定照樣套用，說出原因
+    h.riot.s().voice_patch_error = Some(PatchError::NotSent("LoL 回應 500".into()));
+    let v = h.ok("POST", "/api/game-settings/apply", None).await;
+    assert_eq!((&v["changed"], &v["voice_error"]), (&json!(1), &json!("LoL 回應 500")), "{v}");
+    assert_eq!(h.riot.s().league_voice["synthetic-smurf"], smurf_voice());
+    // 送出了但沒有回應：算沒能確認，備份留著
+    h.riot.s().voice_patch_error = Some(PatchError::Unconfirmed("逾時".into()));
+    h.riot.s().league_ignores = vec![("lol-premade-voice".into(), "pushToTalkTeamKey".into())];
+    let v = h.ok("POST", "/api/game-settings/apply", None).await;
+    assert_eq!((&v["unconfirmed"], &v["backed_up"]), (&json!(4), &json!(true)), "{v}");
+    // LoL 收了卻沒改的項目：記下來，之後不再寫、也不再提醒
+    h.riot.s().voice_patch_error = None;
+    let v = h.ok("POST", "/api/game-settings/apply", None).await;
+    assert_eq!((&v["changed"], &v["refused"]), (&json!(0), &json!(1)), "{v}");
+    relaunch_league(&h);
+    watch(&h);
+    assert_eq!(reminder(&h).await, Value::Null);
+    // 刪掉紀錄，語音備份也一起清掉
+    h.riot.s().league = LeagueState::NotRunning;
+    h.ok("POST", &format!("/api/accounts/{alt}/lifecycle"), Some(json!({ "to": "Archived" }))).await;
+    h.ok("DELETE", &format!("/api/accounts/{alt}"), None).await;
+    let left: i64 = rusqlite::Connection::open(h.dir.path().join("accounts.db"))
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM meta WHERE key LIKE 'game_settings_%backup:%'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+/// 語音寫進去之後設定檔才失敗：說清楚語音已經改了，備份留著，兩邊都還原得回去
+#[tokio::test]
+async fn when_the_file_fails_after_voice_was_written_the_message_says_so_and_the_backup_stays() {
+    let h = h();
+    let (_lol, _file, alt) = voice_setup(&h).await;
+    h.riot.s().settings_reload_error = Some(PatchError::NotSent("LoL 回應 500".into()));
+    let (status, v) = h.call("POST", "/api/game-settings/apply", None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(v["error"].as_str().unwrap().contains("隊伍語音設定已經套用了"), "{v}");
+    assert!(h.ok("GET", "/api/status", None).await["game_settings_backups"].get(&alt).is_some());
+    h.riot.s().settings_reload_error = None;
+    h.ok("POST", "/api/game-settings/restore", None).await;
+    assert_eq!(h.riot.s().league_voice["synthetic-smurf"], smurf_voice());
+    assert_eq!(h.riot.s().league_settings["synthetic-smurf"].input["GameEvents"]["evtCastSpell1"], "[c]");
+}
+
+/// 被語音拿走鍵的快捷鍵不在存的設定裡：設定檔沒有要改的，還是要備份那個快捷鍵，才還原得回來
+#[tokio::test]
+async fn a_shortcut_that_loses_its_key_to_push_to_talk_can_be_restored_even_when_nothing_else_differs() {
+    let h = h();
+    let (_lol, file, _alt) = voice_setup(&h).await;
+    let events = json!({ "evtCastSpell1": "[a]", "evtOwnShortcut": "[c]", "evtPushToTalk": "[v]", "evtPushToTalkTeam": "[<Unbound>]" });
+    h.riot.s().league_settings.get_mut("synthetic-smurf").unwrap().input = json!({ "GameEvents": events });
+    std::fs::write(
+        &file,
+        persisted_with(json!({ "General": { "CursorScale": "0.5000" } }), json!({ "GameEvents": events })),
+    )
+    .unwrap();
+    let shortcut = |h: &H| h.riot.s().league_settings["synthetic-smurf"].input["GameEvents"]["evtOwnShortcut"].clone();
+    let v = h.ok("POST", "/api/game-settings/apply", None).await;
+    assert_eq!((&v["changed"], &v["backed_up"]), (&json!(4), &json!(true)), "{v}");
+    assert_eq!(shortcut(&h), "[<Unbound>]");
+    h.ok("POST", "/api/game-settings/restore", None).await;
+    assert_eq!(shortcut(&h), "[c]");
+}
+
+/// 存的時候讀不到語音：其他照存，套用時語音與按鍵說話的鍵照以前的方式（寫設定檔）
+#[tokio::test]
+async fn settings_saved_without_voice_leave_the_voice_settings_alone() {
+    let h = h();
+    let (_lol, file, _alt) = voice_setup(&h).await;
+    h.riot.s().league_voice.clear();
+    assert_eq!(h.ok("POST", "/api/game-settings/capture", None).await["voice"], false);
+    assert_eq!(h.ok("GET", "/api/status", None).await["game_settings"]["voice"], false);
+    h.riot.s().league_voice.insert("synthetic-smurf".into(), main_voice());
+    std::fs::write(&file, persisted_with(json!({}), json!({ "GameEvents": { "evtCastSpell1": "[q]" } }))).unwrap();
+    h.riot.s().calls.clear();
+    let v = h.ok("POST", "/api/game-settings/apply", None).await;
+    assert_eq!(v["voice_error"], Value::Null);
+    assert!(!h.riot.calls().contains(&"patch_voice".to_string()));
 }
 
 /// 背景監看的一輪（正式版每 5 秒一次）

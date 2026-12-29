@@ -258,12 +258,13 @@ function crest(/** @type {Rank|undefined} */ r) {
   return h("img", { class: `crest${!r || r.state === "NotFetched" ? " unknown" : ""}`, src: `crests/${tier}.svg`, alt: "", "aria-hidden": "true" });
 }
 
-/** 單雙、彈性各一行：徽章、牌位，有打過就接本季勝敗與勝率，後面寫是哪天讀的（跟牌位一起讀，不是下面那行狀態的日期；
+/** 單雙、彈性各一行：徽章、牌位，有打過就接本季勝敗與勝率，後面寫是哪天讀的（從別的帳號查到的沒有敗場，也照樣寫；跟牌位一起讀，不是下面那行狀態的日期；
  * 換季後還沒重新登入的號，看得出那是舊的）。兩個都還沒讀過只寫一行小字（電腦版也是） */
 function rankLines(/** @type {Account} */ a) {
   if (a.rank_solo?.state === "NotFetched" && a.rank_flex?.state === "NotFetched") return h("div", { class: "muted" }, "牌位尚未取得");
   const line = (/** @type {string} */ label, /** @type {Rank} */ r) => {
-    const record = recordText(r) && `${recordText(r)}${r.synced_at ? ` · ${readDay(r.synced_at)} 讀取` : ""}`;
+    const day = r?.state === "Ranked" && r.synced_at ? `${readDay(r.synced_at)} 讀取` : "";
+    const record = [recordText(r), day].filter(Boolean).join(" · ");
     return h("div", { class: "rank-part" }, crest(r), `${label} ${rankText(r)}`, record ? h("span", { class: "record" }, record) : null);
   };
   return h("div", { class: "ranks" }, line("單雙", a.rank_solo), line("彈性", a.rank_flex));

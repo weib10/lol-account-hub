@@ -14,8 +14,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::app::{App, AppError, AppResult, ErrorKind, Event, err};
-use crate::platform::{ClientState, FromLeague, LeagueSettings, LeagueState, PatchError, SettingsKind, SettingsRead};
+use crate::platform::{
+    ClientState, FromLeague, LeagueSettings, LeagueState, PatchError, SettingsKind, SettingsRead, VoiceSettings,
+};
 use crate::store::Store;
+use crate::voice_settings;
 
 const META_KEY: &str = "game_settings";
 /// 使用者指定的設定檔完整路徑；沒有就自動找
@@ -100,10 +103,21 @@ struct Saved {
     /// 重新存設定時清掉
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     refused: Vec<Refused>,
+    /// 隊伍語音設定（見 `voice_settings`）。2026-12-28 以前存的沒有，存的時候讀不到也沒有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    voice: Option<VoiceSettings>,
 }
 
-/// 設定檔裡的一項：哪一份（`game`＝Game.cfg、`input`＝Input.ini）、區段、名稱
-type Refused = (String, String, String);
+impl Saved {
+    /// 套用設定檔時不寫的項目：LoL 不收的；有存語音設定時，按鍵說話的鍵交給語音設定寫
+    fn skip(&self, refused: &[Refused]) -> Vec<Refused> {
+        let owned = if self.voice.is_some() { voice_settings::owned_keys() } else { Vec::new() };
+        refused.iter().cloned().chain(owned).collect()
+    }
+}
+
+/// 設定裡的一項：哪一份（`game`＝Game.cfg、`input`＝Input.ini、`voice`＝隊伍語音）、區段、名稱
+pub(crate) type Refused = (String, String, String);
 
 /// 狀態裡只放摘要，不放檔案本身
 #[derive(Clone, Debug, Serialize)]
@@ -112,6 +126,8 @@ pub struct Summary {
     /// 來源紀錄目前的暱稱；沒連結或那筆已經刪掉是 null
     pub source: Option<String>,
     pub source_account_id: Option<String>,
+    /// 有沒有存到隊伍語音設定
+    pub voice: bool,
 }
 
 fn load(store: &Store) -> AppResult<Option<Saved>> {
@@ -121,7 +137,12 @@ fn load(store: &Store) -> AppResult<Option<Saved>> {
 pub fn summary(store: &Store) -> Option<Summary> {
     let saved = load(store).ok().flatten()?;
     let source = saved.source_account_id.as_deref().and_then(|id| store.get(id).ok().flatten()).map(|a| a.nickname);
-    Some(Summary { captured_at: saved.captured_at, source, source_account_id: saved.source_account_id })
+    Some(Summary {
+        captured_at: saved.captured_at,
+        source,
+        source_account_id: saved.source_account_id,
+        voice: saved.voice.is_some(),
+    })
 }
 
 /// 看起來是 LoL 的設定檔：JSON 物件、有 files 陣列
@@ -179,7 +200,7 @@ fn nickname_of(app: &App, puuid: &str) -> AppResult<Option<(String, String)>> {
 
 /// LoL 客戶端記憶體裡、目前登入帳號的設定。LCU 的登入者要是 Riot Client 的這個人（舊的 LoL 還沒關時會對不上），
 /// 也要已經載入完這個帳號的設定（實測 LoL 開好後 5–10 秒才載入；在那之前設定檔也還是上一個帳號的）
-fn loaded_settings(app: &App, puuid: &str, what: &str) -> AppResult<LeagueSettings> {
+pub(crate) fn loaded_settings(app: &App, puuid: &str, what: &str) -> AppResult<LeagueSettings> {
     let mismatch = || {
         err(ErrorKind::Conflict, format!("LoL 登入的帳號跟 Riot Client 對不上（可能還在換帳號），等 LoL 開好再{what}"))
     };
@@ -216,11 +237,15 @@ pub fn capture(app: &App) -> AppResult<Summary> {
         return err(ErrorKind::Conflict, "LoL 的設定檔格式看不懂，沒有存");
     }
     let source = nickname_of(app, &puuid)?;
+    // 語音設定讀不到不擋存：其他設定照存，畫面說這份沒有語音
+    let voice =
+        voice_settings::read(app, &puuid).inspect_err(|e| crate::log(&format!("存遊戲設定時讀不到隊伍語音：{e}"))).ok();
     let saved = Saved {
         captured_at: app.now(),
         source_account_id: source.as_ref().map(|(id, _)| id.clone()),
         data: base64::engine::general_purpose::STANDARD.encode(&data),
         refused: Vec::new(),
+        voice,
     };
     let json = serde_json::to_string(&saved).map_err(|e| e.to_string())?;
     app.store().set_meta(META_KEY, Some(&json))?;
@@ -231,6 +256,7 @@ pub fn capture(app: &App) -> AppResult<Summary> {
         captured_at: saved.captured_at,
         source: source.map(|(_, n)| n),
         source_account_id: saved.source_account_id,
+        voice: saved.voice.is_some(),
     })
 }
 
@@ -246,6 +272,8 @@ pub struct Applied {
     pub refused: usize,
     /// 寫進設定檔、LoL 也重讀了，但等不到它寫回檔案，不知道收下沒有的項數
     pub unconfirmed: usize,
+    /// 隊伍語音沒有寫進去的原因（其他設定照樣套用了）；項數已經算在上面
+    pub voice_error: Option<String>,
     /// 使用者退出了遊戲、正等重新連線：畫面提醒他可以連回去了
     pub reconnect: bool,
 }
@@ -286,6 +314,7 @@ pub fn forget(store: &Store, account_id: &str) -> AppResult<()> {
         return Ok(());
     }
     store.set_meta(&format!("{BACKUP_PREFIX}{account_id}"), None)?;
+    store.set_meta(&voice_settings::backup_key(account_id), None)?;
     let index = serde_json::to_string(&index).map_err(|e| e.to_string())?;
     Ok(store.set_meta(BACKUP_INDEX, Some(&index))?)
 }
@@ -299,7 +328,7 @@ fn writable_target(app: &App, what: &str) -> AppResult<(String, Option<(String, 
 }
 
 /// 遊戲開著或正在載入時不寫；退出遊戲、等重新連線時可以（見 `write_lock`）
-fn not_in_game(app: &App, league: &LeagueState, what: &str) -> AppResult<()> {
+pub(crate) fn not_in_game(app: &App, league: &LeagueState, what: &str) -> AppResult<()> {
     let phase = match league {
         LeagueState::Phase(p) => Some(p.as_str()),
         _ => None,
@@ -480,15 +509,15 @@ fn backup_file(current: &[u8], now: &Entries, want: &Entries, old: Option<&[u8]>
     merged_file(current, &fix)
 }
 
-/// 某筆紀錄目前的備份：內容（base64）與時間
-type BackupEntry = (Option<String>, Option<i64>);
+/// 某筆紀錄目前的備份：內容（`key` 那個 meta；設定檔是 base64、語音是 JSON）與時間
+pub(crate) type BackupEntry = (Option<String>, Option<i64>);
 
-fn backup_entry(store: &Store, id: &str) -> AppResult<BackupEntry> {
-    Ok((store.meta(&format!("{BACKUP_PREFIX}{id}"))?, backups(store).get(id).copied()))
+pub(crate) fn backup_entry(store: &Store, id: &str, key: &str) -> AppResult<BackupEntry> {
+    Ok((store.meta(key)?, backups(store).get(id).copied()))
 }
 
 /// 把備份換回之前那份（之前沒有就刪掉）：套用最後沒寫成時用
-fn put_back_backup(store: &Store, id: &str, (data, at): BackupEntry) -> AppResult<()> {
+pub(crate) fn put_back_backup(store: &Store, id: &str, key: &str, (data, at): BackupEntry) -> AppResult<()> {
     let mut index = backups(store);
     match at {
         Some(t) => index.insert(id.to_string(), t),
@@ -496,7 +525,7 @@ fn put_back_backup(store: &Store, id: &str, (data, at): BackupEntry) -> AppResul
     };
     let index = serde_json::to_string(&index).map_err(|e| e.to_string())?;
     store.atomic(|s| {
-        s.set_meta(&format!("{BACKUP_PREFIX}{id}"), data.as_deref())?;
+        s.set_meta(key, data.as_deref())?;
         AppResult::Ok(s.set_meta(BACKUP_INDEX, Some(&index))?)
     })
 }
@@ -535,36 +564,62 @@ struct Put {
     unconfirmed: bool,
 }
 
+/// LoL 的設定檔與帳號現在真正的值（LCU 管得到的是記憶體裡的）。切帳中、還沒載入完、檔案看不懂都不讀
+fn current(app: &App, puuid: &str, what: &str) -> AppResult<(PathBuf, Vec<u8>, Entries)> {
+    let path = write_path(app)?;
+    if app.job().is_some_and(|j| !j.finished()) {
+        return err(ErrorKind::Conflict, format!("切帳進行中，完成後再{what}"));
+    }
+    let memory = loaded_settings(app, puuid, what)?;
+    let file = read_file(&path)?;
+    let now = entries(&file)
+        .map(|n| with_memory(n, &memory))
+        .ok_or_else(|| conflict(format!("LoL 的設定檔格式看不懂，沒有{what}")))?;
+    Ok((path, file, now))
+}
+
+/// 寫語音設定之後，快捷鍵裡跟寫之前不一樣的項目（原本的值）：按鍵說話的鍵被別的快捷鍵用著時，LoL 會把那個快捷鍵解除。
+/// 按鍵說話自己的鍵由語音設定的備份管，不算
+fn taken_shortcuts(before: &Entries, now: &Entries) -> Entries {
+    let owned = voice_settings::owned_keys();
+    before
+        .iter()
+        .filter(|(k, v)| k.0 == "input" && !owned.contains(k) && !now.get(*k).is_some_and(|n| same_text(n, v)))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
 /// 把 `want` 裡不一樣的項目寫進 LoL 的設定檔、請它重讀，再讓它把記憶體寫回檔案、讀回來看哪些沒收下。
 /// `backup_for` 是要先備份原本設定的紀錄 id：有要改的項目才備份（已經一樣就不動，不蓋掉較早的備份）。
 /// 備份要拿 store 的鎖，不在拿著工作鎖時拿（跟切帳的順序一樣，免得互鎖），所以先備份、再拿工作鎖寫；
-/// 最後沒寫成（切帳開始了、開局了、LoL 拒絕…）就把備份換回原本那份
+/// 最後沒寫成（切帳開始了、開局了、LoL 拒絕…）就把備份換回原本那份。
+/// `before` 是寫語音設定之前的值：被語音拿走鍵的快捷鍵，備份要存原本的
+#[allow(clippy::too_many_arguments)]
 fn put(
     app: &App,
     puuid: &str,
     want: &Entries,
     skip: &[Refused],
     backup_for: Option<&str>,
+    before: Option<&Entries>,
     what: &str,
     hint: &str,
 ) -> AppResult<Put> {
-    let path = write_path(app)?;
-    if app.job().is_some_and(|j| !j.finished()) {
-        return err(ErrorKind::Conflict, format!("切帳進行中，完成後再{what}"));
-    }
-    let memory = loaded_settings(app, puuid, what)?;
-    let first = read_file(&path)?;
-    let unreadable = || conflict(format!("LoL 的設定檔格式看不懂，沒有{what}"));
-    let now = entries(&first).map(|n| with_memory(n, &memory)).ok_or_else(unreadable)?;
-    if changes(&now, want, skip).is_empty() {
+    let (path, first, mut now) = current(app, puuid, what)?;
+    let todo = changes(&now, want, skip);
+    let taken = before.map(|b| taken_shortcuts(b, &now)).unwrap_or_default();
+    if todo.is_empty() && taken.is_empty() {
         return Ok(Put { backed_up: false, written: 0, left: Vec::new(), unconfirmed: false });
     }
+    let voice_touched = !taken.is_empty();
+    now.extend(taken);
     let previous = match backup_for {
         Some(id) => {
             let store = app.store();
-            let previous = backup_entry(&store, id)?;
+            let previous = backup_entry(&store, id, &format!("{BACKUP_PREFIX}{id}"))?;
             let old = previous.0.as_deref().and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok());
-            let backup = backup_file(&first, &now, want, old.as_deref()).ok_or_else(unreadable)?;
+            let backup = backup_file(&first, &now, want, old.as_deref())
+                .ok_or_else(|| conflict(format!("LoL 的設定檔格式看不懂，沒有{what}")))?;
             save_backup(&store, id, &backup, app.now())?;
             Some((id, previous))
         }
@@ -580,11 +635,12 @@ fn put(
         }
         Err((e, touched)) => (Err(e), touched),
     };
+    let touched = touched || voice_touched;
     let backed_up = previous.is_some() && touched;
     if let Some((id, previous)) = previous
         && !touched
     {
-        if let Err(e) = put_back_backup(&app.store(), id, previous) {
+        if let Err(e) = put_back_backup(&app.store(), id, &format!("{BACKUP_PREFIX}{id}"), previous) {
             crate::log(&format!("{what}沒寫成，換不回原本的設定備份：{}", e.message));
         }
         app.emit(Event::Status);
@@ -617,7 +673,14 @@ fn put_locked(
     if todo.is_empty() {
         return Ok(Put { backed_up: false, written: 0, left: Vec::new(), unconfirmed: false });
     }
-    let merged = merged_file(&before, &todo).ok_or_else(unreadable)?;
+    // 按鍵說話的鍵剛由語音設定換過，LoL 可能還沒寫回檔案：照記憶體的寫，免得重讀時吃到舊的
+    let mut write = todo.clone();
+    for k in voice_settings::owned_keys().into_iter().filter(|k| skip.contains(k)) {
+        if let Some(v) = memory.input.get(&k.1).and_then(|s| s.get(&k.2)) {
+            write.insert(k, if v.is_null() { json!("[<Unbound>]") } else { v.clone() });
+        }
+    }
+    let merged = merged_file(&before, &write).ok_or_else(unreadable)?;
     write_atomic(path, &merged).map_err(|e| untouched(conflict(format!("寫不進 LoL 的設定檔，沒有{what}：{e}"))))?;
     match app.riot.reload_game_settings(puuid) {
         Ok(()) => {}
@@ -677,6 +740,21 @@ fn flushed(app: &App, puuid: &str, path: &Path, written: &[u8]) -> Option<Vec<u8
     }
 }
 
+/// 改到與沒能確認的項數，設定檔與語音合計。`done.left` 要先併入語音沒收下的
+fn totals(done: &Put, voice: &voice_settings::Put) -> (usize, usize) {
+    let left = done.left.len() - voice.left.len();
+    let (changed, unconfirmed) = if done.unconfirmed { (0, done.written) } else { (done.written - left, 0) };
+    (changed + voice.changed, unconfirmed + voice.unconfirmed)
+}
+
+/// 語音已經寫進去、設定檔才失敗：錯誤訊息要說清楚哪一半已經改了
+fn with_voice_note(mut e: AppError, voice: &voice_settings::Put, done: &str) -> AppError {
+    if voice.changed + voice.unconfirmed > 0 {
+        e.message = format!("{}（隊伍語音設定已經{done}了）", e.message);
+    }
+    e
+}
+
 /// 把「我的遊戲設定」套到目前登入的帳號：不一樣的項目寫進設定檔、請 LoL 客戶端重讀（見檔頭）。
 /// 有要改的、而且是已連結的帳號，先把它原本的設定備份下來
 pub fn apply(app: &App) -> AppResult<Applied> {
@@ -689,7 +767,19 @@ pub fn apply(app: &App) -> AppResult<Applied> {
     let (puuid, target) = writable_target(app, "套用設定")?;
     let id = target.as_ref().map(|(id, _)| id.as_str());
     let hint = if id.is_some() { "，可以在「更多」還原上次套用前的設定" } else { "" };
-    let done = put(app, &puuid, &want, &saved.refused, id, "套用設定", hint)?;
+    // 語音先寫：LoL 會把按鍵說話的鍵從別的快捷鍵上拿掉，之後再寫快捷鍵才會是存的樣子
+    let before = match &saved.voice {
+        Some(_) => Some(current(app, &puuid, "套用設定")?.2),
+        None => None,
+    };
+    let voice = match &saved.voice {
+        Some(v) => voice_settings::put(app, &puuid, v, &saved.refused, id, "套用設定")?,
+        None => voice_settings::Put::default(),
+    };
+    let mut done = put(app, &puuid, &want, &saved.skip(&saved.refused), id, before.as_ref(), "套用設定", hint)
+        .map_err(|e| with_voice_note(e, &voice, "套用"))?;
+    done.backed_up |= voice.backed_up;
+    done.left.extend(voice.left.iter().cloned());
     let mut refused = saved.refused.clone();
     refused.extend(done.left.iter().cloned());
     if !done.left.is_empty() {
@@ -698,8 +788,8 @@ pub fn apply(app: &App) -> AppResult<Applied> {
             crate::log(&format!("記不下 LoL 沒接受的設定項目：{}", e.message));
         }
     }
-    let (changed, unconfirmed) = if done.unconfirmed { (0, done.written) } else { (done.written - done.left.len(), 0) };
-    if done.written > 0 {
+    let (changed, unconfirmed) = totals(&done, &voice);
+    if done.written > 0 || changed > 0 || unconfirmed > 0 {
         let mut notes = Vec::new();
         if !done.left.is_empty() {
             notes.push(format!("LoL 沒有接受 {} 項", done.left.len()));
@@ -721,6 +811,7 @@ pub fn apply(app: &App) -> AppResult<Applied> {
         changed,
         refused: refused.len(),
         unconfirmed,
+        voice_error: voice.error,
         reconnect: waiting_to_reconnect(app),
     })
 }
@@ -735,6 +826,8 @@ pub struct Restored {
     pub refused: usize,
     /// 寫進設定檔、LoL 也重讀了，但等不到它寫回檔案、不知道收下沒有的項數
     pub unconfirmed: usize,
+    /// 隊伍語音沒有還原成的原因（其他設定照樣還原了）
+    pub voice_error: Option<String>,
     /// 使用者退出了遊戲、正等重新連線：畫面提醒他可以連回去了
     pub reconnect: bool,
 }
@@ -745,23 +838,53 @@ pub fn restore(app: &App) -> AppResult<Restored> {
     let Some((id, nickname)) = target else {
         return err(ErrorKind::Conflict, "目前登入的帳號還沒連結到任何紀錄，沒有它的設定備份");
     };
+    let voice_backup = voice_settings::backup(app, &id)?;
     let (saved_at, data) = {
         let store = app.store();
         let saved_at = backups(&store).get(&id).copied();
         let data = store.meta(&format!("{BACKUP_PREFIX}{id}"))?;
         (saved_at, data)
     };
-    let (Some(saved_at), Some(data)) = (saved_at, data) else {
+    let (Some(saved_at), true) = (saved_at, data.is_some() || voice_backup.is_some()) else {
         return err(ErrorKind::Conflict, format!("「{nickname}」還沒有設定備份（套用我的遊戲設定時才會備份）"));
     };
     let broken = || "設定備份壞了".to_string();
-    let data = base64::engine::general_purpose::STANDARD.decode(&data).map_err(|_| broken())?;
-    // 11-19 到 11-21 的舊備份有型別，要照目前設定檔的寫法換成字串
-    let now = entries(&read_file(&write_path(app)?)?)
-        .ok_or_else(|| conflict("LoL 的設定檔格式看不懂，沒有還原設定".to_string()))?;
-    let want = backup_entries(&data, &now).ok_or_else(broken)?;
-    let done = put(app, &puuid, &want, &[], None, "還原設定", "，可以再按一次還原")?;
-    let (changed, unconfirmed) = if done.unconfirmed { (0, done.written) } else { (done.written - done.left.len(), 0) };
+    // 套用時只有語音不一樣的話，沒有設定檔的備份
+    let want = match data {
+        Some(data) => {
+            let data = base64::engine::general_purpose::STANDARD.decode(&data).map_err(|_| broken())?;
+            // 11-19 到 11-21 的舊備份有型別，要照目前設定檔的寫法換成字串
+            let now = entries(&read_file(&write_path(app)?)?)
+                .ok_or_else(|| conflict("LoL 的設定檔格式看不懂，沒有還原設定".to_string()))?;
+            backup_entries(&data, &now).ok_or_else(broken)?
+        }
+        None => Entries::new(),
+    };
+    let voice = match &voice_backup {
+        Some(v) => voice_settings::put(app, &puuid, v, &[], None, "還原設定")?,
+        None => voice_settings::Put::default(),
+    };
+    // 語音還原成功時，按鍵說話的鍵只由語音設定管。語音沒寫回去（失敗或沒能確認）時，設定檔要把原本的鍵寫回去，
+    // 不然會停在套用後的鍵
+    let voice_held = voice_backup.is_some() && voice.error.is_none() && voice.unconfirmed == 0 && voice.left.is_empty();
+    let skip = if voice_held { voice_settings::owned_keys() } else { Vec::new() };
+    // 套用時語音先寫，設定檔備份裡的按鍵說話已經是套用後的鍵。原本的鍵在語音備份裡
+    let mut want = want;
+    if let Some(saved_voice) = voice_backup.as_ref()
+        && !voice_held
+    {
+        overlay_push_to_talk(&mut want, saved_voice);
+    }
+    let mut done = put(app, &puuid, &want, &skip, None, None, "還原設定", "，可以再按一次還原")
+        .map_err(|e| with_voice_note(e, &voice, "還原"))?;
+    // LoL 重讀設定檔時按鍵說話仍以語音為準，檔案寫回去也會被換回套用後的鍵，`put` 會把它們算成沒接受。
+    // 語音沒還原成，再把語音備份裡的鍵寫進快捷鍵；寫回去的就不再算沒接受
+    if voice_backup.is_some() && !voice_held && restore_push_to_talk(app, &puuid, &want, voice_backup.as_ref()) {
+        let owned = voice_settings::owned_keys();
+        done.left.retain(|k| !owned.contains(k));
+    }
+    done.left.extend(voice.left.iter().cloned());
+    let (changed, unconfirmed) = totals(&done, &voice);
     crate::log(&format!(
         "還原帳號原本的遊戲設定：改回 {changed} 項{}{}",
         if done.left.is_empty() { String::new() } else { format!("，LoL 沒有接受 {} 項", done.left.len()) },
@@ -776,14 +899,70 @@ pub fn restore(app: &App) -> AppResult<Restored> {
         changed,
         refused: done.left.len(),
         unconfirmed,
+        voice_error: voice.error,
         reconnect: waiting_to_reconnect(app),
     })
+}
+
+/// 語音備份裡的按鍵說話，寫成快捷鍵／設定檔用的字串。沒設按鍵的幾種寫法都當成 `[<Unbound>]`
+fn shortcut_key(value: &Value) -> Value {
+    let unset = value.is_null() || matches!(value.as_str(), Some("" | "[<Unbound>]"));
+    if unset { json!("[<Unbound>]") } else { value.clone() }
+}
+
+/// 把語音備份裡的按鍵說話蓋回要還原的設定檔項目。設定檔備份是語音套用之後才拍的，裡面是套用後的鍵
+fn overlay_push_to_talk(want: &mut Entries, voice: &VoiceSettings) {
+    for (voice_name, event) in [("pushToTalkKey", "evtPushToTalk"), ("pushToTalkTeamKey", "evtPushToTalkTeam")] {
+        if let Some(v) = voice.get(voice_name) {
+            want.insert(("input".to_string(), "GameEvents".to_string(), event.to_string()), shortcut_key(v));
+        }
+    }
+}
+
+/// 語音沒還原成時，把語音備份裡的按鍵說話的鍵寫回快捷鍵。成功回 true。
+/// 語音設定仍是套用後的值時，LoL 之後可能再換回去，所以畫面仍報語音錯誤
+fn restore_push_to_talk(app: &App, puuid: &str, want: &Entries, voice: Option<&VoiceSettings>) -> bool {
+    let mut events = serde_json::Map::new();
+    for (voice_name, event) in [("pushToTalkKey", "evtPushToTalk"), ("pushToTalkTeamKey", "evtPushToTalkTeam")] {
+        let key = ("input".to_string(), "GameEvents".to_string(), event.to_string());
+        let value = voice
+            .and_then(|v| v.get(voice_name).cloned())
+            .map(|v| shortcut_key(&v))
+            .or_else(|| want.get(&key).cloned());
+        if let Some(v) = value {
+            events.insert(event.to_string(), v);
+        }
+    }
+    if events.is_empty() {
+        return false;
+    }
+    let slot = app.job.lock().unwrap_or_else(|p| p.into_inner());
+    if slot.as_ref().is_some_and(|(j, _)| !j.finished()) {
+        crate::log("還原設定：切帳進行中，按鍵說話的鍵沒有寫回快捷鍵");
+        return false;
+    }
+    if not_in_game(app, &app.riot.league_state(), "還原設定").is_err()
+        || loaded_settings(app, puuid, "還原設定").is_err()
+    {
+        crate::log("還原設定：現在不能寫快捷鍵，按鍵說話的鍵沒有寫回");
+        return false;
+    }
+    match app.riot.patch_game_settings(puuid, SettingsKind::Input, &json!({ "GameEvents": events })) {
+        Ok(()) => true,
+        Err(e) => {
+            let message = match e {
+                PatchError::NotSent(m) | PatchError::Unconfirmed(m) => m,
+            };
+            crate::log(&format!("還原設定：語音沒還原成，按鍵說話的鍵也沒寫回快捷鍵：{message}"));
+            false
+        }
+    }
 }
 
 /// 跟「我的遊戲設定」不一樣的一項
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Difference {
-    /// `game`（Game.cfg）或 `input`（Input.ini，快捷鍵）
+    /// `game`（Game.cfg）、`input`（Input.ini，快捷鍵）或 `voice`（隊伍語音）
     pub file: String,
     pub section: String,
     pub name: String,
@@ -799,7 +978,7 @@ pub struct Differences {
 }
 
 /// 現在按套用會改掉的項目（跟 `put` 用同一套比對：LoL 不收的、版本號、商店分頁不算）。只讀，不寫任何東西
-fn compare(app: &App, saved: &Saved, memory: &LeagueSettings) -> AppResult<Vec<Difference>> {
+fn compare(app: &App, puuid: &str, saved: &Saved, memory: &LeagueSettings) -> AppResult<Vec<Difference>> {
     let data = base64::engine::general_purpose::STANDARD.decode(&saved.data).ok();
     let Some(want) = data.as_deref().and_then(entries) else {
         return err(ErrorKind::Conflict, "存著的遊戲設定壞了，請重新存一次");
@@ -808,7 +987,7 @@ fn compare(app: &App, saved: &Saved, memory: &LeagueSettings) -> AppResult<Vec<D
         .map(|n| with_memory(n, memory))
         .ok_or_else(|| conflict("LoL 的設定檔格式看不懂，沒辦法比對".to_string()))?;
     let text = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
-    Ok(changes(&now, &want, &saved.refused)
+    let mut items: Vec<Difference> = changes(&now, &want, &saved.skip(&saved.refused))
         .into_iter()
         .map(|(key, value)| Difference {
             now: now.get(&key).map(text),
@@ -817,7 +996,20 @@ fn compare(app: &App, saved: &Saved, memory: &LeagueSettings) -> AppResult<Vec<D
             section: key.1,
             name: key.2,
         })
-        .collect())
+        .collect();
+    // 語音讀不到就只比其他設定
+    if let Some(want) = &saved.voice
+        && let Ok(now) = voice_settings::read(app, puuid)
+    {
+        items.extend(voice_settings::changes(&now, want, &saved.refused).into_iter().map(|(name, value)| Difference {
+            file: voice_settings::TAG.to_string(),
+            section: voice_settings::SECTION.to_string(),
+            now: now.get(&name).filter(|v| !v.is_null()).map(text),
+            saved: text(&value),
+            name,
+        }));
+    }
+    Ok(items)
 }
 
 /// 目前登入的帳號跟「我的遊戲設定」差在哪（畫面的差異詳情）。提醒還掛著就順便更新它的項數
@@ -828,7 +1020,7 @@ pub fn differences(app: &App) -> AppResult<Differences> {
     };
     let (puuid, _) = signed_in_with_client(app, "比對設定")?;
     let memory = loaded_settings(app, &puuid, "比對設定")?;
-    let items = compare(app, &saved, &memory)?;
+    let items = compare(app, &puuid, &saved, &memory)?;
     let changed = {
         let mut check = app.settings_check();
         match check.differing {
@@ -906,7 +1098,7 @@ pub fn check_login(app: &App, state: &ClientState) -> bool {
     let Some(saved) = saved.filter(|_| linked) else { return dropped };
     // LoL 還在開、還在載入這個帳號的設定、或還是上一個人的：下一輪再看
     let Ok(memory) = loaded_settings(app, puuid, "比對設定") else { return dropped };
-    let found = compare(app, &saved, &memory);
+    let found = compare(app, puuid, &saved, &memory);
     let mut check = app.settings_check();
     if check.round != round {
         return dropped;
