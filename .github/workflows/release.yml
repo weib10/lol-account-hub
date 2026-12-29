@@ -164,7 +164,7 @@ jobs:
           Write-Host "SHA256SUMS: $hash  $zipName"
 
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lol-account-hub-${{ steps.meta.outputs.tag }}-windows-x64
           path: |
