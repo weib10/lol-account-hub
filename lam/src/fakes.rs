@@ -443,6 +443,11 @@ impl RiotPlatform for FakeRiot {
         s.session_file.as_ref().map(|_| s.session_seen.1)
     }
 
+    fn session_can_auto_login(&self) -> bool {
+        let s = self.s();
+        s.session_file.as_ref().is_some_and(|blob| s.sessions.contains_key(blob))
+    }
+
     fn write_session(&self, blob: Option<&[u8]>) -> Result<(), String> {
         let mut s = self.s();
         s.calls.push("write".into());

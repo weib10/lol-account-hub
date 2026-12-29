@@ -13,6 +13,17 @@ use crate::platform::{ClientState, LeagueState};
 /// 讀 LoL 的途中切了帳號：讀到的不是要同步的那個帳號的資料。回 Conflict，背景重試就停（切帳完成後會另外同步）
 pub(crate) const SWITCHED: &str = "讀取途中切換了帳號，這次沒有更新";
 
+/// LCU 路徑裡的 puuid 只允許識別碼字元，避免 `../` 或查詢字串打到別的端點。測試用的合成 id 也符合這條
+pub fn safe_puuid(puuid: &str) -> bool {
+    let n = puuid.len();
+    (1..=128).contains(&n) && puuid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// 把已通過 `safe_puuid` 的識別碼放進 URL 路徑。字元集本身不必再跳脫，仍集中在這裡免得呼叫端漏掉
+pub fn encode_puuid(puuid: &str) -> String {
+    puuid.bytes().map(|b| format!("%{b:02X}")).collect()
+}
+
 /// 同一個帳號的兩次同步重疊時（賽後同步、手動同步、切帳後同步），先開始的那次可能最後才寫，把舊的值蓋回去（併發 C7）。
 /// 讀 LoL 之前拿一個遞增的序號，寫入時（握著 store 鎖）**逐項**比：這一項（單雙、彈性、帳號狀態的每個欄位）
 /// 已經有較晚開始的讀取寫進讀到的值，這次讀到的這一項就是舊的，不寫（連錯誤也不記）。
@@ -242,7 +253,7 @@ pub fn sync_others(app: &App) -> AppResult<usize> {
         .into_iter()
         .filter(|a| a.region.as_ref().is_some_and(|r| r.trim().eq_ignore_ascii_case(region.trim())))
         .filter_map(|a| a.session.map(|s| s.puuid))
-        .filter(|p| *p != id.puuid)
+        .filter(|p| *p != id.puuid && safe_puuid(p))
         .collect();
     let mut updated = 0;
     for puuid in others {

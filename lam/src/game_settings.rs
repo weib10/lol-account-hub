@@ -530,15 +530,17 @@ pub(crate) fn put_back_backup(store: &Store, id: &str, key: &str, (data, at): Ba
     })
 }
 
-/// 先寫到同資料夾的暫存檔再換名：寫到一半當掉、或 LoL 同時在讀，都不會留下或讀到半個檔。換名失敗（例如檔案正被占用）才直接寫
+/// 先寫到同資料夾的暫存檔再換名：寫到一半當掉、或 LoL 同時在讀，都不會留下或讀到半個檔。換名失敗就維持原檔，不直接覆寫
 fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("json.lam-tmp");
     std::fs::write(&tmp, data)?;
-    if std::fs::rename(&tmp, path).is_ok() {
-        return Ok(());
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
     }
-    let _ = std::fs::remove_file(&tmp);
-    std::fs::write(path, data)
 }
 
 /// 套用、還原要寫的設定檔：執行中 LoL 自己的那份（它只重讀自己那份）；找不到才用設定裡的位置

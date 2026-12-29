@@ -20,6 +20,10 @@ use crate::store::PhoneDevice;
 
 /// 資料夾裡的手機存取設定；沒有這個檔就完全不接受遠端請求。由 `tools\phone-access.ps1 -Enable` 產生
 pub const REMOTE_CONFIG: &str = "remote.json";
+/// 手機代理跟助手之間的共用密鑰。只有本機的 Serve 代理拿得到，別的程序偽造 Tailscale 標頭也不算
+pub const SERVE_SECRET: &str = "serve.secret";
+/// 代理轉進來時帶的標頭
+pub const SERVE_HEADER: &str = "x-lam-serve";
 pub const SESSION_COOKIE: &str = "lam_m";
 /// 手機工作階段的壽命
 pub const SESSION_TTL_MS: i64 = 12 * 3600 * 1000;
@@ -27,6 +31,8 @@ const PAIR_CODE_TTL_MS: i64 = 5 * 60 * 1000;
 const CHALLENGE_TTL_MS: i64 = 60 * 1000;
 /// 配對碼輸錯這麼多次就作廢，要在電腦上重新產生
 const PAIR_ATTEMPTS: u32 = 5;
+/// 錯碼、過期、還沒產生都用同一句，免得外面靠錯誤文字判斷現在有沒有一組有效的碼
+const PAIR_CODE_REJECTED: &str = "配對碼不對或已過期；請在電腦上重新產生";
 /// 同時有效的 challenge 上限（每個都 60 秒就過期；超過就丟掉最舊的）
 const MAX_CHALLENGES: usize = 32;
 /// 授權器資料的旗標：使用者在場、使用者驗證過（Face ID／指紋／密碼）、帶著新建的通行金鑰
@@ -74,6 +80,28 @@ impl RemoteConfig {
     pub fn origin(&self) -> String {
         format!("https://{}", self.host_header())
     }
+}
+
+/// 讀或建立 serve.secret。手機存取開著時，遠端請求必須帶這個值
+pub fn ensure_serve_secret(dir: &Path) -> Result<String, String> {
+    let path = dir.join(SERVE_SECRET);
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        let secret = text.trim().to_string();
+        if secret.len() >= 32 {
+            return Ok(secret);
+        }
+    }
+    let secret = random_hex(32);
+    std::fs::write(&path, &secret).map_err(|e| format!("寫不了 {SERVE_SECRET}：{e}"))?;
+    Ok(secret)
+}
+
+pub fn serve_secret_matches(dir: &Path, given: &str) -> bool {
+    let Ok(secret) = ensure_serve_secret(dir) else { return false };
+    if given.len() != secret.len() {
+        return false;
+    }
+    given.bytes().zip(secret.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
 /// challenge 要用在哪裡：用在別處的簽章不算（登入工作階段的簽章不能拿去看密碼）
@@ -337,9 +365,9 @@ impl App {
                     crate::log("手機配對碼輸錯太多次，已作廢");
                     return err(ErrorKind::Forbidden, "配對碼輸錯太多次，已作廢；請在電腦上重新產生");
                 }
-                err(ErrorKind::Forbidden, "配對碼不對")
+                err(ErrorKind::Forbidden, PAIR_CODE_REJECTED)
             }
-            _ => err(ErrorKind::Forbidden, "配對碼已過期或還沒產生；請在電腦上產生一組"),
+            _ => err(ErrorKind::Forbidden, PAIR_CODE_REJECTED),
         }
     }
 

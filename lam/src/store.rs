@@ -863,9 +863,10 @@ impl Store {
         self.conn.execute("DELETE FROM phone_devices WHERE id = ?1", [id]).map(|n| n > 0).map_err(db_err)
     }
 
-    /// 新的工作階段；順手刪掉過期的（查工作階段時只讀不寫）
+    /// 新的工作階段；順手刪掉過期的，以及這支手機先前的工作階段（重新登入後舊 cookie 立刻失效）
     pub fn add_phone_session(&self, hash: &str, device_id: &str, now: i64, expires_at: i64) -> Result<(), String> {
         self.conn.execute("DELETE FROM phone_sessions WHERE expires_at <= ?1", [now]).map_err(db_err)?;
+        self.conn.execute("DELETE FROM phone_sessions WHERE device_id = ?1", [device_id]).map_err(db_err)?;
         self.conn
             .execute(
                 "INSERT OR REPLACE INTO phone_sessions (hash, device_id, expires_at) VALUES (?1, ?2, ?3)",
@@ -903,11 +904,19 @@ impl Store {
     }
 
     pub fn has_auth_token(&self, hash: &str) -> Result<bool, String> {
+        Ok(self.auth_token_created_at(hash)?.is_some())
+    }
+
+    /// 分頁授權的發出時間；沒有這筆是 None
+    pub fn auth_token_created_at(&self, hash: &str) -> Result<Option<i64>, String> {
         self.conn
-            .query_row("SELECT 1 FROM auth_tokens WHERE hash = ?1", [hash], |_| Ok(()))
+            .query_row("SELECT created_at FROM auth_tokens WHERE hash = ?1", [hash], |r| r.get(0))
             .optional()
-            .map(|r| r.is_some())
             .map_err(db_err)
+    }
+
+    pub fn delete_auth_token(&self, hash: &str) -> Result<(), String> {
+        self.conn.execute("DELETE FROM auth_tokens WHERE hash = ?1", [hash]).map(|_| ()).map_err(db_err)
     }
 
     /// 把 WAL 併回主檔並截斷：銷毀憑證後（舊內容不留在 WAL 裡）、每次寫入後與定期（見 `App::changed`）。

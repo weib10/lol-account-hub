@@ -266,6 +266,12 @@ pub trait RiotPlatform: Send + Sync {
     fn read_session(&self) -> Result<Option<Vec<u8>>, String>;
     /// 登入狀態檔最後改動的時間（毫秒時間戳）；檔案不存在或讀不到時回 None
     fn session_modified_at(&self) -> Option<i64>;
+    /// 目前這份登入狀態檔能不能在客戶端重開後自動登入。沒勾「保持登入」的檔不能拿來蓋掉可用的快速登入
+    fn session_can_auto_login(&self) -> bool {
+        false
+    }
+    /// 清掉當機留下的登入狀態暫存檔
+    fn clean_session_leftovers(&self) {}
     /// 寫入登入狀態檔；None 代表移除（讓客戶端停在登入畫面）
     fn write_session(&self, blob: Option<&[u8]>) -> Result<(), String>;
     fn launch_league(&self) -> Result<(), String>;
