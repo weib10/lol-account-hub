@@ -187,7 +187,7 @@ fn stop(router: Router, app: Arc<App>) {
 }
 
 fn restart(h: H) -> H {
-    let H { router, app, riot, clock, dir, token: _, .. } = h;
+    let H { router, app, riot, clock, dir, .. } = h;
     stop(router, app);
     let app = App::new(deps(dir.path(), riot.clone(), clock.clone())).unwrap();
     let code = app.issue_bootstrap_code(app.launcher_secret()).unwrap();
