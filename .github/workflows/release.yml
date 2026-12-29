@@ -122,12 +122,12 @@ jobs:
         shell: pwsh
         run: |
           $versionOut = (& lam\target\release\lam.exe --version | Out-String).Trim()
-          Write-Host "Built version: $versionOut"
-          if ($versionOut -match '-dirty') {
-            throw "Release binary has dirty build metadata: $versionOut"
+          if ($LASTEXITCODE -ne 0) {
+            throw "lam.exe --version failed with exit code $LASTEXITCODE"
           }
-          if ($versionOut -match '\(unknown\)') {
-            throw "Release binary is missing git commit SHA: $versionOut"
+          Write-Host "Built version: $versionOut"
+          if ($versionOut -notmatch '^lam \S+ \([0-9a-f]{7,}\)$') {
+            throw "Release binary has unexpected or dirty build metadata: '$versionOut'"
           }
 
       - name: Stage release files and generate third-party licenses

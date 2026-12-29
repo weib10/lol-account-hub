@@ -150,6 +150,14 @@ if ($srcExeFull -ine [System.IO.Path]::GetFullPath($Exe)) {
     Copy-Item -LiteralPath $srcExeFull -Destination $Exe -Force
 }
 $copiedFiles = @('lam.exe')
+$selfDest = Join-Path $InstallDir 'install.ps1'
+if ($PSCommandPath) {
+    $srcSelfFull = [System.IO.Path]::GetFullPath($PSCommandPath)
+    if ($srcSelfFull -ine [System.IO.Path]::GetFullPath($selfDest)) {
+        Copy-Item -LiteralPath $srcSelfFull -Destination $selfDest -Force
+    }
+    $copiedFiles += 'install.ps1'
+}
 foreach ($name in $CompanionFiles) {
     $src = Join-Path $PSScriptRoot $name
     if (Test-Path -LiteralPath $src) {

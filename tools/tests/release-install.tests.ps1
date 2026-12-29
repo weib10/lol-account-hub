@@ -88,6 +88,8 @@ if ($Case -eq 'upgrade-from-other-task') {
 
 if ($Case -eq 'uninstall') {
     New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+    $installedScript = Join-Path $installDir 'install.ps1'
+    Copy-Item -LiteralPath $fixtureInstallScript -Destination $installedScript -Force
     Set-Content -LiteralPath $installedExe -Value 'installed-lam-exe' -Encoding ascii
     Set-Content -LiteralPath (Join-Path $installDir 'phone-access.ps1') -Value '# phone' -Encoding ascii
     Set-Content -LiteralPath $programsLink -Value 'fake-shortcut' -Encoding ascii
@@ -200,7 +202,7 @@ try {
     }
 
     if ($Case -eq 'uninstall') {
-        & $fixtureInstallScript -Uninstall -InstallDir $installDir -ProgramsDir $programsDir -DesktopDir $desktopDir
+        & (Join-Path $installDir 'install.ps1') -Uninstall -InstallDir $installDir -ProgramsDir $programsDir -DesktopDir $desktopDir
         if ($LASTEXITCODE -ne 0) { throw "Uninstall exited with $LASTEXITCODE" }
         if ($global:TestUnregistered -ne 1) { throw 'Expected LAM-AtLogon to be unregistered once' }
         if (Test-Path -LiteralPath $programsLink) { throw 'Start Menu shortcut was not removed' }
@@ -225,7 +227,7 @@ try {
     & $fixtureInstallScript -InstallDir $installDir -ProgramsDir $programsDir -DesktopDir $desktopDir
     if ($LASTEXITCODE -ne 0) { throw "Install exited with $LASTEXITCODE" }
 
-    foreach ($f in @('lam.exe', 'phone-access.ps1', 'LICENSE', 'Inter-LICENSE.txt', 'THIRD_PARTY_LICENSES.txt')) {
+    foreach ($f in @('lam.exe', 'install.ps1', 'phone-access.ps1', 'LICENSE', 'Inter-LICENSE.txt', 'THIRD_PARTY_LICENSES.txt')) {
         if (-not (Test-Path -LiteralPath (Join-Path $installDir $f))) { throw "Missing installed file: $f" }
     }
     if ((Get-Content -LiteralPath $installedExe -Raw).Trim() -ne 'new-lam-exe') {
