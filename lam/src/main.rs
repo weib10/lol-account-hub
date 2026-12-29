@@ -191,8 +191,10 @@ mod imp {
         async fn accept(&mut self) -> (Self::Io, Self::Addr) {
             loop {
                 match self.inner.accept().await {
-                    Ok((stream, addr)) if peer_is_tailscaled(addr, self.port) => return (stream, addr),
-                    Ok(_) => lam::log("擋下一個不是 Tailscale 服務的手機代理連線"),
+                    Ok((stream, addr)) => match peer_reject_reason(addr, self.port) {
+                        None => return (stream, addr),
+                        Some(reason) => lam::log(&format!("擋下一個不是 Tailscale 服務的手機代理連線：{reason}")),
+                    },
                     Err(e) => {
                         lam::log(&format!("手機代理接受連線失敗：{e}"));
                         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -206,11 +208,27 @@ mod imp {
         }
     }
 
-    fn peer_is_tailscaled(peer: std::net::SocketAddr, proxy_port: u16) -> bool {
-        let Some(pid) = peer_pid(peer, proxy_port) else { return false };
-        lam::win::system::process_path(pid)
-            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case("tailscaled.exe")))
-            .unwrap_or(false)
+    /// 代理只聽 127.0.0.1，Serve 也轉到這個 IPv4 位址，所以對方一定是 IPv4。
+    /// 用程序快照與服務編號判斷，不 OpenProcess：tailscaled 以 LocalSystem 執行，一般使用者開不了它
+    fn peer_reject_reason(peer: std::net::SocketAddr, proxy_port: u16) -> Option<String> {
+        if !peer.is_ipv4() {
+            return Some("不是 IPv4 連線".into());
+        }
+        let Some(pid) = peer_pid(peer, proxy_port) else {
+            return Some("找不到 TCP 連線".into());
+        };
+        let procs: Vec<lam::phone::PeerProc> = lam::win::system::processes()
+            .into_iter()
+            .map(|p| lam::phone::PeerProc { pid: p.pid, parent: p.parent, name: p.name })
+            .collect();
+        let service_pid = lam::win::system::tailscale_service_pid();
+        if service_pid.is_none() {
+            static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                lam::log("查不到 Tailscale 服務的程序編號，手機代理改為只核對 tailscaled.exe");
+            }
+        }
+        lam::phone::tailscaled_peer_allowed(pid, &procs, service_pid).err()
     }
 
     fn peer_pid(peer: std::net::SocketAddr, proxy_port: u16) -> Option<u32> {
