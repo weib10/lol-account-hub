@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UI 重新設計提案 · LoL 帳號管理</title>
+  <link rel="stylesheet" href="./prototype.css">
+</head>
+<body>
+  <div id="app"></div>
+
+  <div id="switcher" class="switcher" role="toolbar" aria-label="介面方案">
+    <button type="button" data-variant="current">現行版</button>
+    <button type="button" data-variant="table">密表</button>
+    <button type="button" data-variant="split">工作台</button>
+    <button type="button" data-variant="cards">牌位牆</button>
+    <span class="switcher-sep"></span>
+    <button type="button" id="theme-toggle">深色</button>
+    <button type="button" id="phone-toggle">手機框</button>
+  </div>
+
+  <script src="./data.js"></script>
+  <script src="./prototype.js"></script>
+</body>
+</html>
