@@ -1,13 +1,37 @@
 # lol-account-hub
 
-> 下載下來的專案資料夾叫 `lol-account-hub`，下面的指令都在這個資料夾裡執行。
-> 程式內部沿用舊名 `lol-account-manager`：裝好後，帳號資料在 `%LOCALAPPDATA%\lol-account-manager`，執行檔是 `lam.exe`。
+> **重要提醒／使用前提**
+> - 本工具**僅用於管理自己的帳號**。
+> - 本工具依賴非官方的 Riot Client／LoL 本機介面（LCU）與登入狀態檔，使用這類工具可能涉及 Riot Games 服務條款（ToS）風險；本工具不降低、也不嘗試規避這方面的風險，請自行判斷並承擔後果。
+> - **僅支援 Windows**、**必須已啟用 Windows Hello**（敏感操作解鎖用）、**介面僅有繁體中文**。
+
+> **English Summary:** **lol-account-hub** is an unofficial, local-first desktop helper (Rust backend + web UI) for managing multiple personal League of Legends accounts on one PC: one-row-per-account overview, copy credentials, one-click switching via Riot Client session blobs, automatic rank sync, groups/custom fields, backups, and optional Tailscale + passkey phone access. **Windows only**, **Windows Hello required**, **Traditional Chinese UI only**, and **intended strictly for managing your own accounts**. Unofficial Riot Client / LCU API usage carries Terms of Service risk that this tool does not mitigate or bypass. See [`SECURITY.md`](SECURITY.md) for the security model and vulnerability reporting.
+
+![LoL 帳號管理主畫面（使用合成範例資料）](docs/screenshots/main-ui.png)
+
+> 程式內部沿用舊名 `lol-account-manager`：帳號資料保存在 `%LOCALAPPDATA%\lol-account-manager`，執行檔是 `lam.exe`。
 
 在瀏覽器分頁裡管理多個 LoL 帳號：一列一帳號、複製帳密、一鍵切帳、自動同步牌位（登入一個帳號也能更新同區服其他帳號），用自訂群組分類；不用的帳號可以封存（從清單隱藏、憑證保留），之後再復原。
 後端是無視窗的 Rust 本機助手（`lam.exe`），前端是原生網頁。
 
-
 ## 安裝與使用
+
+### 一般使用者（推薦：從 GitHub Releases 下載）
+
+1. 前往 [GitHub Releases](https://github.com/weib10/lol-account-hub/releases) 下載最新版的 `lol-account-hub-<version>-windows-x64.zip`（可一併下載同頁的 `SHA256SUMS.txt`）。
+2. 解壓縮後，在該資料夾開 PowerShell 執行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+這會將檔案安裝到 `%LOCALAPPDATA%\lol-account-hub\`、註冊 Windows 登入自動啟動排程（`LAM-AtLogon`），並在開始功能表與桌面建立「開啟帳號管理」捷徑；日後有新版時，下載新版並重新執行 `install.ps1` 即可原地升級。
+
+- **驗證雜湊值**：可在 PowerShell 執行 `Get-FileHash .\lol-account-hub-<version>-windows-x64.zip -Algorithm SHA256`，與同頁的 `SHA256SUMS.txt` 比對。
+- **Windows SmartScreen 警告**：目前發布的 `lam.exe` 未經商業程式碼簽章，下載或首次執行時 Windows SmartScreen 可能會跳出「Windows 已保護您的電腦」警告；請確認是從官方 GitHub Releases 下載並核對 `SHA256SUMS.txt` 後再選擇「其他資訊 → 仍要執行」。
+- **移除**：執行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall`（帳號資料保留在 `%LOCALAPPDATA%\lol-account-manager`）。
+
+### 從原始碼建置（開發者）
 
 先裝好 Git、Node.js（含 npm），以及用 [rustup](https://rustup.rs/) 裝的 Rust（連同它要求的 Visual Studio C++ 建置工具）。第一次執行要連網，會下載指定版本的 Rust 與相依套件。
 
@@ -20,12 +44,50 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\deploy-lam.ps1    # �
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\install-lam.ps1   # 登入時自動啟動＋「開啟帳號管理」捷徑
 ```
 
+移除：`powershell -NoProfile -ExecutionPolicy Bypass -File tools\install-lam.ps1 -Uninstall`（帳號資料保留在 `%LOCALAPPDATA%\lol-account-manager`）。
+
+### 共通說明
+
 用「開啟帳號管理」捷徑開一次管理頁（它會發一張 400 天的 cookie），之後把 `http://127.0.0.1:41739/` 加入書籤即可。
-移除：`install-lam.ps1 -Uninstall`（帳號資料留在 `%LOCALAPPDATA%\lol-account-manager`）。
 
 - 資料：`%LOCALAPPDATA%\lol-account-manager\`（`accounts.db`、DPAPI 包裝的 `keyring.dpapi`、`backups\`、`lam.log`）
-- 埠：預設 41739；要換就在資料夾放 `port.txt`
-- `bin\lam.exe probe`：唯讀檢查讀不讀得到 Riot Client、LoL、Windows Hello（不印帳號資料）
+- 埠：預設 `41739`；要換就在資料夾放 `port.txt`
+- 診斷：`lam.exe probe`（唯讀檢查讀不讀得到 Riot Client、LoL、Windows Hello，不印帳號資料）
+
+## 選用：手機存取（`phone-access.ps1`）
+
+可以選擇透過 Tailscale Serve 從手機瀏覽器查看帳號、編輯備註／自訂欄位，並透過通行金鑰（Face ID／指紋）檢視帳密（**不能切帳、匯入、備份或還原**）。
+
+**事前準備**
+
+1. 電腦與手機皆已安裝並登入 **Tailscale**（同一個 tailnet）。
+2. 在 Tailscale 管理頁的 DNS 設定中開啟 **MagicDNS**。
+3. 在 Tailscale 管理頁的 DNS 設定中開啟 **HTTPS Certificates**。
+
+**開關指令**
+
+- 從 GitHub Releases 安裝的使用者：在 `%LOCALAPPDATA%\lol-account-hub\` 執行 `phone-access.ps1`。
+- 從原始碼建置的使用者：在專案資料夾執行 `tools\phone-access.ps1`。
+
+```powershell
+# 開啟手機存取（讀取本機 Tailscale 名稱與擁有者帳號、寫入 remote.json，並設定 tailscale serve --https=8443）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\phone-access.ps1 -Enable
+
+# 查看目前狀態
+powershell -NoProfile -ExecutionPolicy Bypass -File .\phone-access.ps1 -Status
+
+# 關閉手機存取（停止 tailscale serve 並刪除 remote.json；已配對的手機保留，下次開啟照樣能用）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\phone-access.ps1 -Disable
+```
+
+**配對流程**
+
+1. 手機開著 Tailscale，用瀏覽器（例如 iPhone 的 Safari）開啟 `https://<tailscale-host>:8443/m/`（`<tailscale-host>` 會由 `-Enable` 輸出）。
+2. 在電腦管理頁打開「設定與備份 → 手機」，按「配對手機…」（需 Windows Hello 解鎖），取得 6 位數配對碼（5 分鐘內有效）。
+3. 在手機頁按「配對這支手機」，輸入配對碼並使用 Face ID／指紋建立通行金鑰。
+4. 之後每次登入與檢視帳密都需要 Face ID／通行金鑰驗證；密碼於手機畫面僅保留 30 秒。要移除已配對手機，請到電腦管理頁「設定與備份 → 手機」。
+
+## 功能說明
 
 ### 新增帳號與快速登入
 
@@ -63,11 +125,11 @@ LAM_WEB_DIR=$PWD/web cargo run --example demo -- ...   # 網頁檔即時從磁�
 在專案根目錄跑前端與部署回歸（前端使用 Node 內建 test runner，不需 npm 套件）：
 
 ```powershell
-node --test lam/tests/web.test.cjs
+node --test lam/tests/web.test.cjs lam/tests/web.adversarial.test.cjs
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/tests/deploy-lam.tests.ps1
 ```
 
-部署腳本預設也會跑這兩組測試；`-SkipTests` 一併略過。測試只用合成資料與隔離資料夾，不操作正式助手或 Riot Client。
+部署腳本預設也會跑這些測試；`-SkipTests` 一併略過。測試只用合成資料與隔離資料夾，不操作正式助手或 Riot Client。
 
 模組分工：`app`（所有使用者操作）→ `store`／`vault`／`backup`（資料）、`switch`（切帳狀態機）、`rank`（牌位同步）、`game_settings`（我的遊戲設定）、`voice_settings`（其中的隊伍語音）、`phone`（手機存取）、
 `api`（HTTP 與安全檢查）；外部世界都在 `platform` 的 trait 後面，正式實作在 `win/`，測試實作在 `fakes`。
@@ -77,6 +139,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/tests/deploy-lam.tests
 - 只支援 Windows：密碼與登入狀態用 DPAPI 加密保存在這台電腦，敏感操作用 Windows Hello 解鎖。
 - 介面只有繁體中文；戰績連結預設台服（TW2），其他站可以在「設定與備份」選。
 - 切帳靠還原 Riot Client 自己的登入狀態檔，第一次一定要你本人在 Riot Client 登入（含驗證碼）；Riot 改了登入機制，快速登入就可能失效，那時退回手動登入。
+
+## 安全性
+
+安全模型、已知邊界與漏洞通報方式（請勿開公開 Issue），請見 [`SECURITY.md`](SECURITY.md)。
 
 ## 授權與聲明
 
