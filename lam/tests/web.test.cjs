@@ -207,7 +207,7 @@ function page() {
   // Initialization requires a full DOM. The account load/save/delete entry points
   // below still execute the production HTTP and state-merge code unchanged.
   vm.runInContext(source.replace(/\ninit\(\);\s*$/, "\n"), context);
-  const api = vm.runInContext("({api, loadAccounts, reposition, togglePin, patch, putAccount, dropAccount, restoreDifferences, positionMenu, menuKeys, passwordInput, notesCell, customFieldsCell, visibleFieldCount, collapsePlan, fitRowFields, expandedCustomFields, renderBanners, renderList, renderCard, renderClientLine, viewCounts, elsewhere, tickAgo, toast, moreMenu, actionsCell, gameSettingsLocation, startEditing, stopEditing, penaltyFlags, penaltyLines, restoreValue, fieldAction, rankText, readDay, rowInputs, rowDrawn, TRANSIENT_CLASSES, stashedEditors, editorOwner, startSwitch, toggleLock, refreshStatus, S})", context);
+  const api = vm.runInContext("({api, loadAccounts, reposition, togglePin, patch, putAccount, dropAccount, restoreDifferences, positionMenu, menuKeys, passwordInput, notesCell, customFieldsCell, visibleFieldCount, collapsePlan, fitRowFields, expandedCustomFields, renderBanners, renderList, renderCard, renderClientLine, viewCounts, elsewhere, tickAgo, toast, moreMenu, actionsCell, gameSettingsLocation, startEditing, stopEditing, penaltyFlags, penaltyLines, restoreValue, fieldAction, rankText, readDay, rowInputs, rowDrawn, TRANSIENT_CLASSES, stashedEditors, editorOwner, startSwitch, toggleLock, refreshStatus, moveField, S})", context);
   return {
     ...api,
     requests,
@@ -3823,4 +3823,20 @@ test("看差異 lists each setting with the current and the saved value in plain
     ["W 技能：快速施法evtSmartCastSpell2", "沒設按鍵", "[w]"],
     ["道具 1 用快速施法evtUseItem1smart", "關", "開"],
   ]);
+});
+
+test("settings field move uses the field id after the shared field list changes", async () => {
+  const p = page();
+  p.S.fields = [{ id: 1, name: "甲" }, { id: 2, name: "乙" }, { id: 3, name: "丙" }];
+  const pending = p.moveField(3, -1);
+  p.answer("PUT", "/api/fields/order", [{ id: 1, name: "甲" }, { id: 3, name: "丙" }, { id: 2, name: "乙" }]);
+  await pending;
+  // 清單在這中間少了乙：再把丙往前移，送出的順序仍以丙目前的位置為準，不會拿舊的索引去換
+  p.S.fields = [{ id: 1, name: "甲" }, { id: 3, name: "丙" }];
+  const again = p.moveField(3, -1);
+  const order = p.requests.find((r) => r.method === "PUT" && r.url === "/api/fields/order");
+  assert.ok(order, "moveField should send the current order");
+  assert.deepEqual(JSON.parse(order.body).ids, [3, 1]);
+  p.answer("PUT", "/api/fields/order", [{ id: 3, name: "丙" }, { id: 1, name: "甲" }]);
+  await again;
 });

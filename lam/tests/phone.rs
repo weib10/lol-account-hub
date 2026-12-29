@@ -108,7 +108,11 @@ impl H {
         r.body
     }
 
-    /// 經 Tailscale Serve 轉進來的請求（serve 會加的標頭都帶上）
+    fn serve_secret(&self) -> String {
+        self.app.serve_secret().to_string()
+    }
+
+    /// 經 Tailscale Serve 與本機代理轉進來的請求（serve 會加的標頭，以及代理補上的密鑰）
     async fn remote(&self, method: &str, path: &str, body: Option<Value>, login: &str, session: Option<&str>) -> Reply {
         let mut req = Request::builder()
             .method(method)
@@ -118,6 +122,7 @@ impl H {
             .header("x-lam", "1")
             .header("tailscale-headers-info", "https://tailscale.com/s/serve-headers")
             .header("tailscale-user-login", login)
+            .header("x-lam-serve", self.serve_secret())
             .header("x-forwarded-for", "100.64.0.2")
             .header("x-forwarded-proto", "https")
             .header("content-type", "application/json");
@@ -276,6 +281,7 @@ async fn phone_api_needs_a_session_and_writes_need_the_phone_origin() {
         .header("origin", "https://evil.example")
         .header("x-lam", "1")
         .header("tailscale-user-login", OWNER)
+        .header("x-lam-serve", h.serve_secret())
         .header("cookie", format!("lam_m={}", p.session.as_deref().unwrap()))
         .header("content-type", "application/json")
         .body(Body::from(json!({ "purpose": "session" }).to_string()))
@@ -577,6 +583,7 @@ async fn shared_js_and_tokens_css_follow_local_vs_remote_route_isolation() {
             .uri(remote_path)
             .header("host", format!("{HOST}:8443"))
             .header("tailscale-user-login", OWNER)
+            .header("x-lam-serve", h.serve_secret())
             .body(Body::empty())
             .unwrap();
         let remote_res = h.router.clone().oneshot(remote_req).await.unwrap();

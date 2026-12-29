@@ -48,6 +48,35 @@ struct Lock {
     password: String,
 }
 
+/// 當機留下的登入狀態暫存檔（寫到一半）。裡面是登入狀態，啟動時刪掉
+pub fn clean_login_tmp(session_path: &Path) {
+    let _ = std::fs::remove_file(session_path.with_extension("yaml.lam-tmp"));
+}
+
+/// 登入狀態檔能不能在客戶端重開後自動登入：要有 ssid，而且 cookie 標成 persistent，或檔裡有 refresh_token。
+/// 沒勾「保持登入」的檔通常沒有這些，不能拿來蓋掉可用的快速登入
+fn yaml_can_auto_login(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("refresh_token:") {
+        return true;
+    }
+    let mut ssid = false;
+    let mut persistent = false;
+    for line in lower.lines() {
+        let trimmed = line.trim().trim_start_matches('-').trim();
+        if trimmed.starts_with("name:") && trimmed.contains("ssid") {
+            ssid = true;
+        }
+        if ssid && trimmed.starts_with("persistent:") && trimmed.contains("true") {
+            persistent = true;
+        }
+        if trimmed.starts_with("name:") && !trimmed.contains("ssid") && ssid && !persistent {
+            ssid = false;
+        }
+    }
+    persistent
+}
+
 fn read_lockfile(path: &Path) -> Option<Lock> {
     let text = std::fs::read_to_string(path).ok()?;
     let parts: Vec<&str> = text.trim().split(':').collect();
@@ -610,6 +639,16 @@ impl RiotPlatform for WinRiot {
         i64::try_from(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis()).ok()
     }
 
+    fn session_can_auto_login(&self) -> bool {
+        let Ok(bytes) = std::fs::read(self.session_path()) else { return false };
+        let Ok(text) = std::str::from_utf8(&bytes) else { return false };
+        yaml_can_auto_login(text)
+    }
+
+    fn clean_session_leftovers(&self) {
+        clean_login_tmp(&self.session_path());
+    }
+
     fn write_session(&self, blob: Option<&[u8]>) -> Result<(), String> {
         let path = self.session_path();
         match blob {
@@ -707,14 +746,25 @@ impl RiotPlatform for WinRiot {
     }
 
     fn ranked_stats_of(&self, puuid: &str) -> Result<FromLeague<RankedStats>, String> {
+        if !crate::rank::safe_puuid(puuid) {
+            return Err("帳號識別碼格式不對".into());
+        }
         if running(&["LeagueClientUx.exe", "LeagueClient.exe"]).is_empty() {
             return Err(LEAGUE_NOT_RUNNING.into());
         }
         let lock = self.league_lock().ok_or(NO_LEAGUE_LOCKFILE)?;
         // 跟自己的牌位一樣：前後各問一次 LCU 登入者，兩次一樣才收。呼叫端再核對這個 puuid 就是 Riot Client 登入的那個
         let before = self.summoner(&lock)?;
-        let data = match self.get(&lock, &format!("/lol-ranked/v1/ranked-stats/{puuid}"))? {
-            (200, v) => others_ranks(v)?,
+        let path = format!("/lol-ranked/v1/ranked-stats/{}", crate::rank::encode_puuid(puuid));
+        let data = match self.get(&lock, &path)? {
+            (200, v) => {
+                if let Some(found) = v.get("puuid").and_then(Value::as_str)
+                    && found != puuid
+                {
+                    return Err("排位資料不是這個帳號的".into());
+                }
+                others_ranks(v)?
+            }
             (s, _) => return Err(format!("排位資料回應 {s}")),
         };
         if self.summoner(&lock)? != before {

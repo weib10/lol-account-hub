@@ -450,7 +450,7 @@ function connectEvents() {
       renderList();
     } else if (e.type === "accounts") scheduleAccounts(); // 整份重新讀：事件不帶改到哪幾筆，沒變的列畫面沿用、不重建
     else if (e.type === "groups") loadGroups().then(() => { renderGroups(); renderList(); }).catch(() => {});
-    else if (e.type === "fields") loadFields().then(renderList).catch(() => {});
+    else if (e.type === "fields") loadFields().then(() => { renderList(); refreshFieldList?.(); }).catch(() => {});
     else if (e.type === "lock") setUnlocked(e.unlocked);
     else if (e.type === "status") refreshStatus();
     else if (e.type === "sync" && !e.ok) toast(e.message);
@@ -2904,6 +2904,9 @@ function accountLockDialog(/** @type {Account} */ a, release = false) {
 /** @type {Set<string>} 展開了全部自訂欄位的帳號；跟著帳號，背景重繪不收回正在看的內容 */
 const expandedCustomFields = new Set();
 
+/** 設定頁開著時重畫欄位清單；沒開是 null */
+let refreshFieldList = null;
+
 /** 放不下時至少顯示幾欄（清單）、卡片最多顯示幾欄 */
 const MIN_CUSTOM_FIELDS = 2;
 const CARD_CUSTOM_FIELDS = 3;
@@ -3174,8 +3177,8 @@ async function settingsDialog(scrollTo = 0, focusKey = "") {
       const filled = [...S.accounts.values()].filter((a) => a.custom_fields?.[f.id]).length;
       return h("li", {},
         h("span", { class: "grow" }, f.name, h("span", { class: "muted" }, filled ? ` · ${filled} 個帳號有填` : " · 還沒有帳號填")),
-        h("button", { type: "button", disabled: i === 0, "aria-label": `「${f.name}」往前移`, title: "往前移", onclick: () => moveField(i, -1).then(renderFieldList) }, icon("up")),
-        h("button", { type: "button", disabled: i === S.fields.length - 1, "aria-label": `「${f.name}」往後移`, title: "往後移", onclick: () => moveField(i, 1).then(renderFieldList) }, icon("down")),
+        h("button", { type: "button", disabled: i === 0, "aria-label": `「${f.name}」往前移`, title: "往前移", onclick: () => moveField(f.id, -1).then(renderFieldList) }, icon("up")),
+        h("button", { type: "button", disabled: i === S.fields.length - 1, "aria-label": `「${f.name}」往後移`, title: "往後移", onclick: () => moveField(f.id, 1).then(renderFieldList) }, icon("down")),
         h("button", { type: "button", dataset: { focus: `field-rename:${f.id}` }, onclick: () => renameField(f) }, "改名"),
         h("button", { type: "button", dataset: { focus: `field-delete:${f.id}` }, onclick: () => deleteField(f, filled) }, "刪除"));
     }),
@@ -3196,6 +3199,7 @@ async function settingsDialog(scrollTo = 0, focusKey = "") {
       el.focus();
     }
   };
+  refreshFieldList = renderFieldList;
   renderFieldList();
   const phones = h("div", {});
   const phonesShown = phoneSection(phones);
@@ -3377,9 +3381,11 @@ function renameField(/** @type {FieldDef} */ f) {
   });
 }
 
-/** 欄位往前（-1）或往後（1）移一格；別處剛新增或刪除過欄位就重新讀，請使用者再排一次 */
-async function moveField(/** @type {number} */ i, /** @type {number} */ step) {
+/** 欄位往前（-1）或往後（1）移一格；用欄位 id 找位置，設定頁開著時別處改了順序也不會移到隔壁那一欄 */
+async function moveField(/** @type {number} */ id, /** @type {number} */ step) {
   const ids = S.fields.map((f) => f.id);
+  const i = ids.indexOf(id);
+  if (i < 0 || i + step < 0 || i + step >= ids.length) return;
   [ids[i], ids[i + step]] = [ids[i + step], ids[i]];
   try {
     S.fields = await api("PUT", "/api/fields/order", { ids });

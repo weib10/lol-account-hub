@@ -103,11 +103,156 @@ mod imp {
         rt.block_on(async move {
             listener.set_nonblocking(true).expect("nonblocking listener");
             let listener = tokio::net::TcpListener::from_std(listener).expect("tokio listener");
+            // 代理埠先開著：之後才執行 phone-access.ps1 也不必重開助手。沒開手機存取時，轉送請求仍會被擋
+            if let Err(e) = start_phone_proxy(app.clone(), port).await {
+                lam::log(&format!("手機代理沒有啟動：{e}"));
+            }
             if let Err(e) = axum::serve(listener, lam::api::router(app, port)).await {
                 lam::log(&format!("HTTP 服務結束：{e}"));
             }
         });
         1
+    }
+
+    /// Tailscale Serve 不能替後端加上自訂標頭。助手另開一個只接受 tailscaled 連線的本機埠，由它補上行程內的代理密鑰，
+    /// 主埠看到轉送標頭卻沒有這個密鑰就拒絕。Serve 改指向這個代理埠
+    async fn start_phone_proxy(app: std::sync::Arc<lam::app::App>, helper_port: u16) -> Result<(), String> {
+        let secret = app.serve_secret().to_string();
+        let proxy_port = helper_port.checked_add(1).ok_or("助手埠號太大，開不了手機代理")?;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", proxy_port))
+            .await
+            .map_err(|e| format!("手機代理埠 {proxy_port} 無法使用：{e}"))?;
+        if let Some(cfg) = app.phone_config() {
+            retarget_serve(cfg.port, proxy_port);
+        }
+        let router = lam::api::router(app, helper_port).layer(axum::middleware::from_fn(
+            move |mut req: axum::extract::Request, next: axum::middleware::Next| {
+                let secret = secret.clone();
+                async move {
+                    if let Ok(value) = axum::http::HeaderValue::from_str(&secret) {
+                        req.headers_mut().insert(lam::phone::SERVE_HEADER, value);
+                    }
+                    next.run(req).await
+                }
+            },
+        ));
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(GuardedListener { inner: listener, port: proxy_port }, router).await {
+                lam::log(&format!("手機代理結束：{e}"));
+            }
+        });
+        lam::log(&format!("手機代理在埠 {proxy_port}"));
+        Ok(())
+    }
+
+    fn retarget_serve(https_port: u16, proxy_port: u16) {
+        let Some(exe) = tailscale_exe() else {
+            lam::log("找不到 tailscale，手機存取要再執行一次 tools\\phone-access.ps1 -Enable");
+            return;
+        };
+        let status = std::process::Command::new(exe)
+            .args(["serve", "--bg", &format!("--https={https_port}"), &format!("http://127.0.0.1:{proxy_port}")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        match status {
+            Ok(s) if s.success() => lam::log("已把 Tailscale Serve 指向手機代理"),
+            Ok(s) => lam::log(&format!(
+                "Tailscale Serve 沒有改指向手機代理（結束碼 {:?}），請再執行 tools\\phone-access.ps1 -Enable",
+                s.code()
+            )),
+            Err(e) => lam::log(&format!("無法更新 Tailscale Serve：{e}")),
+        }
+    }
+
+    fn tailscale_exe() -> Option<std::path::PathBuf> {
+        if let Ok(path) = std::env::var("LAM_TAILSCALE") {
+            let path = std::path::PathBuf::from(path);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        let default = std::path::PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default())
+            .join("Tailscale")
+            .join("tailscale.exe");
+        default.is_file().then_some(default)
+    }
+
+    struct GuardedListener {
+        inner: tokio::net::TcpListener,
+        port: u16,
+    }
+
+    impl axum::serve::Listener for GuardedListener {
+        type Io = tokio::net::TcpStream;
+        type Addr = std::net::SocketAddr;
+
+        async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+            loop {
+                match self.inner.accept().await {
+                    Ok((stream, addr)) if peer_is_tailscaled(addr, self.port) => return (stream, addr),
+                    Ok(_) => lam::log("擋下一個不是 Tailscale 服務的手機代理連線"),
+                    Err(e) => {
+                        lam::log(&format!("手機代理接受連線失敗：{e}"));
+                        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    }
+                }
+            }
+        }
+
+        fn local_addr(&self) -> std::io::Result<Self::Addr> {
+            self.inner.local_addr()
+        }
+    }
+
+    fn peer_is_tailscaled(peer: std::net::SocketAddr, proxy_port: u16) -> bool {
+        let Some(pid) = peer_pid(peer, proxy_port) else { return false };
+        lam::win::system::process_path(pid)
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case("tailscaled.exe")))
+            .unwrap_or(false)
+    }
+
+    fn peer_pid(peer: std::net::SocketAddr, proxy_port: u16) -> Option<u32> {
+        use windows_sys::Win32::NetworkManagement::IpHelper::{
+            GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL,
+        };
+        use windows_sys::Win32::Networking::WinSock::AF_INET;
+        let std::net::IpAddr::V4(ip) = peer.ip() else { return None };
+        let mut size = 0u32;
+        unsafe {
+            GetExtendedTcpTable(std::ptr::null_mut(), &mut size, 0, AF_INET as u32, TCP_TABLE_OWNER_PID_ALL, 0);
+        }
+        let mut buf = vec![0u8; size as usize];
+        let rc = unsafe {
+            GetExtendedTcpTable(buf.as_mut_ptr().cast(), &mut size, 0, AF_INET as u32, TCP_TABLE_OWNER_PID_ALL, 0)
+        };
+        if rc != 0 || buf.len() < 4 {
+            return None;
+        }
+        let count = u32::from_le_bytes(buf[0..4].try_into().ok()?) as usize;
+        let row_size = std::mem::size_of::<MIB_TCPROW_OWNER_PID>();
+        let peer_ip = ip.octets();
+        let proxy_ip = [127, 0, 0, 1];
+        for i in 0..count {
+            let off = 4 + i * row_size;
+            if off + row_size > buf.len() {
+                break;
+            }
+            let row = unsafe { std::ptr::read_unaligned(buf.as_ptr().add(off).cast::<MIB_TCPROW_OWNER_PID>()) };
+            // 對方那一端：本機位址／埠是客戶端，遠端位址／埠是代理
+            if lam::phone::tcp_row_is_proxy_peer(
+                row.dwLocalAddr,
+                row.dwLocalPort,
+                row.dwRemoteAddr,
+                row.dwRemotePort,
+                (peer_ip, peer.port()),
+                (proxy_ip, proxy_port),
+            ) {
+                return Some(row.dwOwningPid);
+            }
+        }
+        None
     }
 
     fn agent() -> ureq::Agent {

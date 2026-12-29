@@ -1008,7 +1008,11 @@ async fn opgg_links_must_name_a_host_when_adding_or_editing() {
     let id = h.create(json!({ "login_name": "x", "opgg_url": "https://op.gg/lol/summoners/tw/A-TW2" })).await;
     let (status, _) = h.call("PATCH", &format!("/api/accounts/{id}"), Some(json!({ "opgg_url": "https://" }))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    h.ok("PATCH", &format!("/api/accounts/{id}"), Some(json!({ "opgg_url": "HTTPS://user@op.gg:443/x?y#z" }))).await;
+    h.ok("PATCH", &format!("/api/accounts/{id}"), Some(json!({ "opgg_url": "HTTPS://op.gg:443/x?y#z" }))).await;
+    let (status, _) = h
+        .call("PATCH", &format!("/api/accounts/{id}"), Some(json!({ "opgg_url": "HTTPS://user@op.gg:443/x?y#z" })))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "userinfo hides the real host");
 }
 
 // ==== 第 3 輪 ====
@@ -4269,6 +4273,12 @@ impl lam::platform::RiotPlatform for GateRiot {
     }
     fn session_modified_at(&self) -> Option<i64> {
         self.inner.session_modified_at()
+    }
+    fn session_can_auto_login(&self) -> bool {
+        self.inner.session_can_auto_login()
+    }
+    fn clean_session_leftovers(&self) {
+        self.inner.clean_session_leftovers()
     }
     fn write_session(&self, blob: Option<&[u8]>) -> Result<(), String> {
         self.inner.write_session(blob)

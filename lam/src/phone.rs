@@ -20,6 +20,10 @@ use crate::store::PhoneDevice;
 
 /// 資料夾裡的手機存取設定；沒有這個檔就完全不接受遠端請求。由 `tools\phone-access.ps1 -Enable` 產生
 pub const REMOTE_CONFIG: &str = "remote.json";
+/// 舊版寫在資料夾裡的代理密鑰檔。現在密鑰只留在行程記憶體，啟動時刪掉殘檔
+pub const SERVE_SECRET_FILE: &str = "serve.secret";
+/// 代理轉進來時帶的標頭
+pub const SERVE_HEADER: &str = "x-lam-serve";
 pub const SESSION_COOKIE: &str = "lam_m";
 /// 手機工作階段的壽命
 pub const SESSION_TTL_MS: i64 = 12 * 3600 * 1000;
@@ -27,6 +31,8 @@ const PAIR_CODE_TTL_MS: i64 = 5 * 60 * 1000;
 const CHALLENGE_TTL_MS: i64 = 60 * 1000;
 /// 配對碼輸錯這麼多次就作廢，要在電腦上重新產生
 const PAIR_ATTEMPTS: u32 = 5;
+/// 錯碼、過期、還沒產生都用同一句，免得外面靠錯誤文字判斷現在有沒有一組有效的碼
+const PAIR_CODE_REJECTED: &str = "配對碼不對或已過期；請在電腦上重新產生";
 /// 同時有效的 challenge 上限（每個都 60 秒就過期；超過就丟掉最舊的）
 const MAX_CHALLENGES: usize = 32;
 /// 授權器資料的旗標：使用者在場、使用者驗證過（Face ID／指紋／密碼）、帶著新建的通行金鑰
@@ -74,6 +80,43 @@ impl RemoteConfig {
     pub fn origin(&self) -> String {
         format!("https://{}", self.host_header())
     }
+}
+
+/// 啟動時刪掉舊版留下的 serve.secret。密鑰改由行程自己產生，不再寫進檔案
+pub fn remove_legacy_serve_secret(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(SERVE_SECRET_FILE));
+}
+
+pub fn serve_secret_matches(secret: &str, given: &str) -> bool {
+    if given.len() != secret.len() {
+        return false;
+    }
+    given.bytes().zip(secret.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+}
+
+/// MIB_TCPROW 的 IPv4 DWORD：四個位元組就是位址本身，用原生 endian 讀出來才對得上
+pub fn ipv4_dword(octets: [u8; 4]) -> u32 {
+    u32::from_ne_bytes(octets)
+}
+
+/// MIB_TCPROW 的埠放在 DWORD 低 16 位，而且是網路序
+pub fn tcp_port_from_mib(raw: u32) -> u16 {
+    u16::from_be((raw & 0xffff) as u16)
+}
+
+/// 對方那一端的 TCP 列：本機位址／埠是客戶端，遠端位址／埠是代理
+pub fn tcp_row_is_proxy_peer(
+    local_addr: u32,
+    local_port: u32,
+    remote_addr: u32,
+    remote_port: u32,
+    peer: ([u8; 4], u16),
+    proxy: ([u8; 4], u16),
+) -> bool {
+    local_addr == ipv4_dword(peer.0)
+        && tcp_port_from_mib(local_port) == peer.1
+        && remote_addr == ipv4_dword(proxy.0)
+        && tcp_port_from_mib(remote_port) == proxy.1
 }
 
 /// challenge 要用在哪裡：用在別處的簽章不算（登入工作階段的簽章不能拿去看密碼）
@@ -337,9 +380,9 @@ impl App {
                     crate::log("手機配對碼輸錯太多次，已作廢");
                     return err(ErrorKind::Forbidden, "配對碼輸錯太多次，已作廢；請在電腦上重新產生");
                 }
-                err(ErrorKind::Forbidden, "配對碼不對")
+                err(ErrorKind::Forbidden, PAIR_CODE_REJECTED)
             }
-            _ => err(ErrorKind::Forbidden, "配對碼已過期或還沒產生；請在電腦上產生一組"),
+            _ => err(ErrorKind::Forbidden, PAIR_CODE_REJECTED),
         }
     }
 
@@ -611,6 +654,34 @@ mod tests {
         for _ in 0..50 {
             let c = pair_code();
             assert!(c.len() == 6 && c.bytes().all(|b| b.is_ascii_digit()), "{c}");
+        }
+    }
+
+    #[test]
+    fn mib_tcp_row_matches_native_endian_ipv4_bytes() {
+        let peer = [127, 0, 0, 1];
+        let proxy = [127, 0, 0, 1];
+        let local_port = u32::from(40000u16.to_be());
+        let remote_port = u32::from(41740u16.to_be());
+        assert!(tcp_row_is_proxy_peer(
+            ipv4_dword(peer),
+            local_port,
+            ipv4_dword(proxy),
+            remote_port,
+            (peer, 40000),
+            (proxy, 41740),
+        ));
+        // 用錯 endian 讀出來的位址對不上，代理就會把真正的 Tailscale 連線全部擋掉
+        if cfg!(target_endian = "little") {
+            assert_ne!(ipv4_dword(peer), u32::from_be_bytes(peer));
+            assert!(!tcp_row_is_proxy_peer(
+                u32::from_be_bytes(peer),
+                local_port,
+                ipv4_dword(proxy),
+                remote_port,
+                (peer, 40000),
+                (proxy, 41740),
+            ));
         }
     }
 }

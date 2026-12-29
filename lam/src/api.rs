@@ -19,8 +19,8 @@ use crate::app::{App, AppError, AppResult, ErrorKind};
 use crate::phone::{Assertion, Purpose, Registration, SESSION_COOKIE, SESSION_TTL_MS};
 
 pub const COOKIE: &str = "lam_token";
-/// 瀏覽器允許的最長 cookie 壽命（400 天）
-const COOKIE_MAX_AGE: u32 = 400 * 24 * 3600;
+/// 瀏覽器允許的最長 cookie 壽命（400 天）；伺服器端也用同一個期限，過期的分頁要重新用捷徑開啟
+pub const COOKIE_MAX_AGE: u32 = 400 * 24 * 3600;
 
 #[derive(Clone)]
 struct Ctx {
@@ -142,6 +142,11 @@ async fn remote_guard(ctx: &Ctx, req: Request, next: Next) -> Response {
     if !text("tailscale-user-login").eq_ignore_ascii_case(&cfg.owner_login) {
         crate::log("擋下一個不是擁有者 Tailscale 帳號的手機連線");
         return reject(StatusCode::FORBIDDEN, "只有這台電腦的擁有者能用手機存取");
+    }
+    // Tailscale Serve 不能自訂標頭，本機程序卻能偽造 Tailscale-*。只有助手自己的代理會加上這個密鑰
+    if !ctx.app.serve_secret_matches(text(crate::phone::SERVE_HEADER)) {
+        crate::log("擋下一個沒有 Serve 代理密鑰的遠端請求");
+        return reject(StatusCode::FORBIDDEN, "手機存取只能經由本機的 Tailscale 代理");
     }
     let path = req.uri().path().to_string();
     if !is_phone_path(&path) {

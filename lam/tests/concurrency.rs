@@ -186,6 +186,12 @@ impl RiotPlatform for SlowRiot {
     fn session_modified_at(&self) -> Option<i64> {
         self.inner.session_modified_at()
     }
+    fn session_can_auto_login(&self) -> bool {
+        self.inner.session_can_auto_login()
+    }
+    fn clean_session_leftovers(&self) {
+        self.inner.clean_session_leftovers()
+    }
     fn write_session(&self, blob: Option<&[u8]>) -> Result<(), String> {
         let arg = if blob.is_some() { Arg::WriteSome } else { Arg::WriteNone };
         self.wrap("write_session", arg, || self.inner.write_session(blob))

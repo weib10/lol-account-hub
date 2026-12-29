@@ -21,7 +21,8 @@ export function webUrl(/** @type {string} */ s) {
   const m = /^https?:\/\/(.*)$/is.exec(s);
   if (!m || /\s/.test(s)) return false;
   const authority = m[1].split(/[/?#]/)[0];
-  let host = authority.slice(authority.lastIndexOf("@") + 1);
+  if (authority.includes("@")) return false;
+  let host = authority;
   const port = /^(.*):(\d*)$/s.exec(host);
   if (port) host = port[1];
   return host.length > 0 && !/[\\\u0000-\u001f\u007f-\u009f]/.test(host);

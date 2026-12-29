@@ -583,6 +583,7 @@ fn drive(app: &Arc<App>, ctl: &JobControl, account_id: &str) -> Result<String, S
             if let Some(s) = p.session.as_mut()
                 && s.puuid == puuid
                 && app.login_file_verified_for(&s.puuid)
+                && app.riot.session_can_auto_login()
             {
                 // 同一個帳號沿用同一把金鑰：還原更早的備份時，舊的登入狀態照樣解得開
                 s.blob_enc = app.keys.seal_login(&puuid, &p.id, &blob).map_err(|e| (Stage::Failed, e))?;
@@ -769,7 +770,7 @@ fn save_closed_login(app: &App) {
         modify(app, &owner.id, |_, a| {
             let Some(s) = a.session.as_mut().filter(|s| s.puuid == puuid) else { return Ok(()) };
             // 等鎖的期間可能剛鎖回、或還原了備份
-            if !app.is_unlocked() || !app.login_file_verified_for(&puuid) {
+            if !app.is_unlocked() || !app.login_file_verified_for(&puuid) || !app.riot.session_can_auto_login() {
                 return Ok(());
             }
             if !looks_complete(&blob, app.keys.open(&s.blob_enc).ok().as_deref()) {

@@ -6,7 +6,8 @@
 #
 # 開啟會做的事：
 #   - 從 tailscale status --json 讀這台電腦的 Tailscale 名稱與登入帳號，寫成資料夾裡的 remote.json（助手只接受這個帳號）
-#   - tailscale serve --bg --https=8443 把 https://<名稱>:8443 轉到助手（助手照舊只聽 127.0.0.1）
+#   - tailscale serve --bg --https=8443 把 https://<名稱>:8443 轉到助手的手機代理埠（助手埠 + 1）
+#     代理只接受 Tailscale 服務的連線，並補上助手行程內的密鑰；直接打助手埠並偽造 Tailscale 標頭會被擋
 # 這是這台電腦的常駐網路設定，不併進 deploy-lam.ps1。
 
 [CmdletBinding(DefaultParameterSetName = 'Status')]
@@ -51,7 +52,9 @@ if ($Enable) {
     if (-not ($st.CertDomains -contains $host_)) { throw "tailnet 沒有開 HTTPS 憑證（$host_ 不在 CertDomains）：到 Tailscale 管理頁的 DNS 開啟 HTTPS Certificates" }
     $login = $st.User.([string]$st.Self.UserID).LoginName
     if (-not $login) { throw '讀不到這台電腦登入的 Tailscale 帳號' }
-    & $ts serve --bg "--https=$ServePort" "http://127.0.0.1:$(Get-HelperPort)" | Out-Host
+    $helperPort = Get-HelperPort
+    $proxyPort = $helperPort + 1
+    & $ts serve --bg "--https=$ServePort" "http://127.0.0.1:$proxyPort" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "tailscale serve 失敗（$LASTEXITCODE），沒有開啟" }
     # serve 成功才寫 remote.json。不帶 BOM 的 UTF-8（PowerShell 5.1 的 Set-Content -Encoding UTF8 會加 BOM；助手兩種都讀得懂）
     $json = [ordered]@{ host = $host_; port = $ServePort; owner_login = $login } | ConvertTo-Json -Compress

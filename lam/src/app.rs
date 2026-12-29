@@ -366,9 +366,11 @@ pub struct App {
     pub(crate) syncing_others: std::sync::atomic::AtomicBool,
     events: broadcast::Sender<Event>,
     launcher_secret: String,
+    /// 手機代理與主埠之間的密鑰，只存在這個行程裡
+    serve_secret: String,
     bootstrap_codes: Mutex<HashMap<String, i64>>,
     /// 已核對過的分頁授權（token 雜湊），免得每個請求都查資料庫
-    tokens: Mutex<HashSet<String>>,
+    tokens: Mutex<HashMap<String, i64>>,
     /// 手機的配對碼與通行金鑰 challenge（只在記憶體，見 `phone`）
     pub(crate) phone: crate::phone::PhoneState,
 }
@@ -603,7 +605,11 @@ fn web_url(s: Option<String>) -> AppResult<Option<String>> {
             Some((h, port)) if port.chars().all(|c| c.is_ascii_digit()) => h,
             _ => host,
         };
-        !host.is_empty() && !u.chars().any(char::is_whitespace) && !host.chars().any(|c| c.is_control() || c == '\\')
+        // userinfo（user:pass@host）會讓畫面上的字跟實際連到的主機不一致
+        !host.is_empty()
+            && !authority.contains('@')
+            && !u.chars().any(char::is_whitespace)
+            && !host.chars().any(|c| c.is_control() || c == '\\')
     };
     match s {
         Some(u) if !web(&u) => err(ErrorKind::BadRequest, "連結要是完整的網址，以 https:// 或 http:// 開頭"),
@@ -915,6 +921,7 @@ impl App {
         // 當機留下的暫存副本（備份與金鑰圈寫到一半的）
         backups.clean_leftovers();
         keys.clean_leftovers();
+        deps.riot.clean_session_leftovers();
         check_ring(&store, &keys).map_err(|e| match e {
             RingError::Database(e) => broken_database(OpenError::Broken(e), used_before),
             RingError::Refused(m) => m,
@@ -943,6 +950,8 @@ impl App {
         let damaged = Damaged::of(store.data_version().ok(), &damaged);
         let launcher_secret = random_hex(32);
         write_launcher_secret(&deps.data_dir.join("launcher.secret"), &launcher_secret)?;
+        crate::phone::remove_legacy_serve_secret(&deps.data_dir);
+        let serve_secret = random_hex(32);
         let (events, _) = broadcast::channel(256);
         Ok(Arc::new(App {
             store: Mutex::new(store),
@@ -967,8 +976,9 @@ impl App {
             syncing_others: std::sync::atomic::AtomicBool::new(false),
             events,
             launcher_secret,
+            serve_secret,
             bootstrap_codes: Mutex::new(HashMap::new()),
-            tokens: Mutex::new(HashSet::new()),
+            tokens: Mutex::new(HashMap::new()),
             phone: crate::phone::PhoneState::default(),
         }))
     }
@@ -1154,8 +1164,17 @@ impl App {
     }
 
     /// 資料夾（`remote.json` 等設定檔在這裡）
-    pub(crate) fn data_dir(&self) -> &Path {
+    pub fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    /// 手機代理用的密鑰。每次啟動重新產生，只留在記憶體
+    pub fn serve_secret(&self) -> &str {
+        &self.serve_secret
+    }
+
+    pub fn serve_secret_matches(&self, given: &str) -> bool {
+        crate::phone::serve_secret_matches(&self.serve_secret, given)
     }
 
     pub(crate) fn load(&self, store: &Store, id: &str) -> AppResult<AccountRow> {
@@ -1260,23 +1279,50 @@ impl App {
         }
         let token = random_hex(32);
         let hash = sha256_hex(&token);
-        self.store().add_auth_token(&hash, self.now())?;
-        self.tokens.lock().unwrap_or_else(|p| p.into_inner()).insert(hash);
+        let now = self.now();
+        self.store().add_auth_token(&hash, now)?;
+        self.tokens.lock().unwrap_or_else(|p| p.into_inner()).insert(hash, now);
         Ok(token)
     }
 
-    /// 這個 token 是發出過的分頁授權（資料庫只存雜湊）。快取沒有時才查資料庫，查的時候不拿著快取的鎖
-    /// （store 鎖可能被還原、匯入握很久，不能連帶卡住快取命中的請求）
+    /// 這個 token 是發出過、而且還沒超過 cookie 壽命的分頁授權（資料庫只存雜湊）。
+    /// 快取沒有時才查資料庫，查的時候不拿著快取的鎖（store 鎖可能被還原、匯入握很久，不能連帶卡住快取命中的請求）
     pub fn check_token(&self, token: &str) -> bool {
         let hash = sha256_hex(token);
-        if self.tokens.lock().unwrap_or_else(|p| p.into_inner()).contains(&hash) {
-            return true;
+        let ttl_ms = i64::from(crate::api::COOKIE_MAX_AGE) * 1000;
+        let fresh = |created: i64| self.now().saturating_sub(created) <= ttl_ms;
+        // if-let 的暫時 guard 會活到整個分支結束；過期時再鎖一次會自鎖，所以查與刪用同一把 guard
+        let cached = {
+            let mut tokens = self.tokens.lock().unwrap_or_else(|p| p.into_inner());
+            match tokens.get(&hash).copied() {
+                Some(created) if fresh(created) => Some(true),
+                Some(_) => {
+                    tokens.remove(&hash);
+                    Some(false)
+                }
+                None => None,
+            }
+        };
+        match cached {
+            Some(true) => return true,
+            Some(false) => {
+                let _ = self.store().delete_auth_token(&hash);
+                return false;
+            }
+            None => {}
         }
-        let ok = self.store().has_auth_token(&hash).unwrap_or(false);
-        if ok {
-            self.tokens.lock().unwrap_or_else(|p| p.into_inner()).insert(hash);
+        let created = self.store().auth_token_created_at(&hash).ok().flatten();
+        match created {
+            Some(created) if fresh(created) => {
+                self.tokens.lock().unwrap_or_else(|p| p.into_inner()).insert(hash, created);
+                true
+            }
+            Some(_) => {
+                let _ = self.store().delete_auth_token(&hash);
+                false
+            }
+            None => false,
         }
-        ok
     }
 
     // ---- 讀取 ----
