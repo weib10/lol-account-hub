@@ -1291,13 +1291,25 @@ impl App {
         let hash = sha256_hex(token);
         let ttl_ms = i64::from(crate::api::COOKIE_MAX_AGE) * 1000;
         let fresh = |created: i64| self.now().saturating_sub(created) <= ttl_ms;
-        if let Some(created) = self.tokens.lock().unwrap_or_else(|p| p.into_inner()).get(&hash).copied() {
-            if fresh(created) {
-                return true;
+        // if-let 的暫時 guard 會活到整個分支結束；過期時再鎖一次會自鎖，所以查與刪用同一把 guard
+        let cached = {
+            let mut tokens = self.tokens.lock().unwrap_or_else(|p| p.into_inner());
+            match tokens.get(&hash).copied() {
+                Some(created) if fresh(created) => Some(true),
+                Some(_) => {
+                    tokens.remove(&hash);
+                    Some(false)
+                }
+                None => None,
             }
-            self.tokens.lock().unwrap_or_else(|p| p.into_inner()).remove(&hash);
-            let _ = self.store().delete_auth_token(&hash);
-            return false;
+        };
+        match cached {
+            Some(true) => return true,
+            Some(false) => {
+                let _ = self.store().delete_auth_token(&hash);
+                return false;
+            }
+            None => {}
         }
         let created = self.store().auth_token_created_at(&hash).ok().flatten();
         match created {

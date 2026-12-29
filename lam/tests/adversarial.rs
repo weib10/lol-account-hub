@@ -136,7 +136,13 @@ impl H {
         self.wait_job().await
     }
 
-    async fn remote(&self, method: &str, path: &str, body: Option<Value>, session: Option<&str>) -> (StatusCode, Value, Option<String>) {
+    async fn remote(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        session: Option<&str>,
+    ) -> (StatusCode, Value, Option<String>) {
         let mut req = Request::builder()
             .method(method)
             .uri(path)
@@ -284,11 +290,8 @@ async fn apply_must_not_overwrite_persisted_settings_in_place_when_rename_fails(
     h.linked("SyntheticAlt", "synthetic-alt", b"synthetic-alt-session").await;
     h.riot.s().league_settings.insert("synthetic-alt".into(), smurf_lcu());
     std::fs::write(&file, smurf_file()).unwrap();
-    let hold = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .open(&file)
-        .unwrap();
+    let hold =
+        std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(&file).unwrap();
     let (status, body) = h.call("POST", "/api/game-settings/apply", None).await;
     drop(hold);
     let after = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
@@ -346,11 +349,9 @@ async fn forged_tailscale_headers_from_a_local_client_must_not_open_the_phone_pa
 #[tokio::test]
 async fn opgg_url_with_userinfo_must_be_rejected() {
     let h = h();
-    for bad in [
-        "https://op.gg:@evil.example/x",
-        "https://user:pass@evil.example/",
-        "https://legit.example:443@evil.example/",
-    ] {
+    for bad in
+        ["https://op.gg:@evil.example/x", "https://user:pass@evil.example/", "https://legit.example:443@evil.example/"]
+    {
         let (status, body) =
             h.call("POST", "/api/accounts", Some(json!({ "nickname": "SyntheticUrl", "opgg_url": bad }))).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} was accepted: {body}");

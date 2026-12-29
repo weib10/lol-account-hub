@@ -110,15 +110,13 @@ pub fn tcp_row_is_proxy_peer(
     local_port: u32,
     remote_addr: u32,
     remote_port: u32,
-    peer_ip: [u8; 4],
-    peer_port: u16,
-    proxy_ip: [u8; 4],
-    proxy_port: u16,
+    peer: ([u8; 4], u16),
+    proxy: ([u8; 4], u16),
 ) -> bool {
-    local_addr == ipv4_dword(peer_ip)
-        && tcp_port_from_mib(local_port) == peer_port
-        && remote_addr == ipv4_dword(proxy_ip)
-        && tcp_port_from_mib(remote_port) == proxy_port
+    local_addr == ipv4_dword(peer.0)
+        && tcp_port_from_mib(local_port) == peer.1
+        && remote_addr == ipv4_dword(proxy.0)
+        && tcp_port_from_mib(remote_port) == proxy.1
 }
 
 /// challenge 要用在哪裡：用在別處的簽章不算（登入工作階段的簽章不能拿去看密碼）
@@ -670,10 +668,8 @@ mod tests {
             local_port,
             ipv4_dword(proxy),
             remote_port,
-            peer,
-            40000,
-            proxy,
-            41740,
+            (peer, 40000),
+            (proxy, 41740),
         ));
         // 用錯 endian 讀出來的位址對不上，代理就會把真正的 Tailscale 連線全部擋掉
         if cfg!(target_endian = "little") {
@@ -683,10 +679,8 @@ mod tests {
                 local_port,
                 ipv4_dword(proxy),
                 remote_port,
-                peer,
-                40000,
-                proxy,
-                41740,
+                (peer, 40000),
+                (proxy, 41740),
             ));
         }
     }

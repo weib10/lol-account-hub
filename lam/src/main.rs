@@ -125,15 +125,17 @@ mod imp {
         if let Some(cfg) = app.phone_config() {
             retarget_serve(cfg.port, proxy_port);
         }
-        let router = lam::api::router(app, helper_port).layer(axum::middleware::from_fn(move |mut req: axum::extract::Request, next: axum::middleware::Next| {
-            let secret = secret.clone();
-            async move {
-                if let Ok(value) = axum::http::HeaderValue::from_str(&secret) {
-                    req.headers_mut().insert(lam::phone::SERVE_HEADER, value);
+        let router = lam::api::router(app, helper_port).layer(axum::middleware::from_fn(
+            move |mut req: axum::extract::Request, next: axum::middleware::Next| {
+                let secret = secret.clone();
+                async move {
+                    if let Ok(value) = axum::http::HeaderValue::from_str(&secret) {
+                        req.headers_mut().insert(lam::phone::SERVE_HEADER, value);
+                    }
+                    next.run(req).await
                 }
-                next.run(req).await
-            }
-        }));
+            },
+        ));
         tokio::spawn(async move {
             if let Err(e) = axum::serve(GuardedListener { inner: listener, port: proxy_port }, router).await {
                 lam::log(&format!("手機代理結束：{e}"));
@@ -156,7 +158,10 @@ mod imp {
             .status();
         match status {
             Ok(s) if s.success() => lam::log("已把 Tailscale Serve 指向手機代理"),
-            Ok(s) => lam::log(&format!("Tailscale Serve 沒有改指向手機代理（結束碼 {:?}），請再執行 tools\\phone-access.ps1 -Enable", s.code())),
+            Ok(s) => lam::log(&format!(
+                "Tailscale Serve 沒有改指向手機代理（結束碼 {:?}），請再執行 tools\\phone-access.ps1 -Enable",
+                s.code()
+            )),
             Err(e) => lam::log(&format!("無法更新 Tailscale Serve：{e}")),
         }
     }
@@ -168,7 +173,9 @@ mod imp {
                 return Some(path);
             }
         }
-        let default = std::path::PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default()).join("Tailscale").join("tailscale.exe");
+        let default = std::path::PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default())
+            .join("Tailscale")
+            .join("tailscale.exe");
         default.is_file().then_some(default)
     }
 
@@ -207,7 +214,9 @@ mod imp {
     }
 
     fn peer_pid(peer: std::net::SocketAddr, proxy_port: u16) -> Option<u32> {
-        use windows_sys::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL};
+        use windows_sys::Win32::NetworkManagement::IpHelper::{
+            GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL,
+        };
         use windows_sys::Win32::Networking::WinSock::AF_INET;
         let std::net::IpAddr::V4(ip) = peer.ip() else { return None };
         let mut size = 0u32;
@@ -215,7 +224,9 @@ mod imp {
             GetExtendedTcpTable(std::ptr::null_mut(), &mut size, 0, AF_INET as u32, TCP_TABLE_OWNER_PID_ALL, 0);
         }
         let mut buf = vec![0u8; size as usize];
-        let rc = unsafe { GetExtendedTcpTable(buf.as_mut_ptr().cast(), &mut size, 0, AF_INET as u32, TCP_TABLE_OWNER_PID_ALL, 0) };
+        let rc = unsafe {
+            GetExtendedTcpTable(buf.as_mut_ptr().cast(), &mut size, 0, AF_INET as u32, TCP_TABLE_OWNER_PID_ALL, 0)
+        };
         if rc != 0 || buf.len() < 4 {
             return None;
         }
@@ -235,10 +246,8 @@ mod imp {
                 row.dwLocalPort,
                 row.dwRemoteAddr,
                 row.dwRemotePort,
-                peer_ip,
-                peer.port(),
-                proxy_ip,
-                proxy_port,
+                (peer_ip, peer.port()),
+                (proxy_ip, proxy_port),
             ) {
                 return Some(row.dwOwningPid);
             }
