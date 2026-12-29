@@ -250,13 +250,20 @@ try {
     if ($global:TestHealthPolls -lt 1) { throw 'Expected healthz poll after starting task' }
 
     # Verify real .lnk shortcuts point to installed lam.exe open.
+    # Copy to an ASCII temp filename before reading with WScript.Shell so this test works on non-CJK Windows locales (e.g. en-US CI runners).
     $shell = New-Object -ComObject WScript.Shell
     foreach ($linkPath in @($programsLink, $desktopLink)) {
         if (-not (Test-Path -LiteralPath $linkPath)) { throw "Shortcut missing: $linkPath" }
-        $sc = $shell.CreateShortcut($linkPath)
-        if ($sc.TargetPath -ine $installedExe) { throw "Shortcut TargetPath mismatch on $linkPath" }
-        if ($sc.Arguments -ne 'open') { throw "Shortcut Arguments mismatch on $linkPath" }
-        if ($sc.WorkingDirectory -ine $installDir) { throw "Shortcut WorkingDirectory mismatch on $linkPath" }
+        $tmpReadLink = Join-Path $fixture ("verify-{0}.lnk" -f [guid]::NewGuid().ToString('N'))
+        Copy-Item -LiteralPath $linkPath -Destination $tmpReadLink -Force
+        try {
+            $sc = $shell.CreateShortcut($tmpReadLink)
+            if ($sc.TargetPath -ine $installedExe) { throw "Shortcut TargetPath mismatch on $linkPath" }
+            if ($sc.Arguments -ne 'open') { throw "Shortcut Arguments mismatch on $linkPath" }
+            if ($sc.WorkingDirectory -ine $installDir) { throw "Shortcut WorkingDirectory mismatch on $linkPath" }
+        } finally {
+            Remove-Item -LiteralPath $tmpReadLink -Force -ErrorAction SilentlyContinue
+        }
     }
 
     if ($Case -eq 'upgrade' -and ($global:TestStoppedPids -notcontains 1001)) {

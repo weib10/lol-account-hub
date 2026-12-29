@@ -179,19 +179,28 @@ $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -
 Register-ScheduledTask -TaskName $Task -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
 Write-Host "已建立／更新排程 $Task（登入時啟動助手）"
 
-# 建立開始功能表與桌面捷徑
+# 建立開始功能表與桌面捷徑（WScript.Shell 在非繁中語系的 Windows 上對非 ASCII 檔名會變成 ???.lnk，
+# 因此先存成暫存 ASCII 檔名，再用 Move-Item 以 Unicode 改名）
 $shell = New-Object -ComObject WScript.Shell
 foreach ($link in $Links) {
     $linkParent = Split-Path -Parent $link
     if ($linkParent -and -not (Test-Path -LiteralPath $linkParent)) {
         New-Item -ItemType Directory -Force -Path $linkParent | Out-Null
     }
-    $shortcut = $shell.CreateShortcut($link)
-    $shortcut.TargetPath = $Exe
-    $shortcut.Arguments = 'open'
-    $shortcut.WorkingDirectory = $InstallDir
-    $shortcut.Description = '開啟 LoL 帳號管理頁'
-    $shortcut.Save()
+    $tmpLink = Join-Path $linkParent ("lam-shortcut-{0}.lnk" -f [guid]::NewGuid().ToString('N'))
+    try {
+        $shortcut = $shell.CreateShortcut($tmpLink)
+        $shortcut.TargetPath = $Exe
+        $shortcut.Arguments = 'open'
+        $shortcut.WorkingDirectory = $InstallDir
+        $shortcut.Description = '開啟 LoL 帳號管理頁'
+        $shortcut.Save()
+        Move-Item -LiteralPath $tmpLink -Destination $link -Force
+    } finally {
+        if (Test-Path -LiteralPath $tmpLink) {
+            Remove-Item -LiteralPath $tmpLink -Force -ErrorAction SilentlyContinue
+        }
+    }
     Write-Host "已建立捷徑 $link"
 }
 
