@@ -5,7 +5,7 @@
 //   LCU          /lol-gameflow/v1/gameflow-phase、/lol-ranked/v1/current-ranked-stats → queueMap.RANKED_SOLO_5x5／RANKED_FLEX_SR
 //                （未定級時 tier 是空字串、division 是 "NA"）；/lol-summoner/v1/current-summoner → puuid（核對 LCU 的資料是誰的）
 //   帳號狀態     等級、錢包、英雄、造型、榮譽、停權與限制、行為警告
-// 切帳機制（換 RiotGamesPrivateSettings.yaml、只需關 RiotClientServices）來自 LeagueSwitcher 的實測紀錄，實驗程式在 examples/spike0.rs。
+// 切帳機制（換 RiotGamesPrivateSettings.yaml、只需關 RiotClientServices）來自 LeagueSwitcher 的實測紀錄。
 use std::collections::HashSet;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
