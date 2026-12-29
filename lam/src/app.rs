@@ -362,6 +362,8 @@ pub struct App {
     data_dir: PathBuf,
     /// 牌位與帳號狀態同步的讀取先後（重疊時舊的不蓋掉新的，見 `rank::ReadOrder`）
     pub(crate) league_reads: crate::rank::ReadOrder,
+    /// 正在更新其他帳號的牌位（見 `rank::request_sync_others`）
+    pub(crate) syncing_others: std::sync::atomic::AtomicBool,
     events: broadcast::Sender<Event>,
     launcher_secret: String,
     bootstrap_codes: Mutex<HashMap<String, i64>>,
@@ -962,6 +964,7 @@ impl App {
             damaged: Mutex::new(Some(damaged)),
             data_dir: deps.data_dir.clone(),
             league_reads: crate::rank::ReadOrder::default(),
+            syncing_others: std::sync::atomic::AtomicBool::new(false),
             events,
             launcher_secret,
             bootstrap_codes: Mutex::new(HashMap::new()),

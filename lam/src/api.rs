@@ -649,6 +649,9 @@ async fn sync(State(ctx): State<Ctx>) -> Response {
     let app = ctx.app.clone();
     blocking(move || {
         let rank = crate::rank::sync_current(&app, true)?;
+        if rank.solo_ok && rank.flex_ok {
+            crate::rank::request_sync_others(&app);
+        }
         // 牌位已經寫進去了：帳號狀態那步失敗（例如讀到一半切了帳號）只算帳號狀態沒更新，不說成整個沒有更新
         let (status_ok, status_message) = match crate::status::sync_current(&app, true) {
             Ok(status) => (status.ok, status.message),

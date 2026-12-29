@@ -4285,6 +4285,9 @@ impl lam::platform::RiotPlatform for GateRiot {
     fn show_league(&self) -> Result<(), String> {
         self.inner.show_league()
     }
+    fn ranked_stats_of(&self, puuid: &str) -> Result<lam::platform::FromLeague<lam::platform::RankedStats>, String> {
+        self.inner.ranked_stats_of(puuid)
+    }
     fn ranked_stats(&self) -> Result<lam::platform::FromLeague<lam::platform::RankedStats>, String> {
         let r = self.inner.ranked_stats();
         self.run("ranked_stats");
@@ -4323,6 +4326,18 @@ impl lam::platform::RiotPlatform for GateRiot {
 
     fn reload_game_settings(&self, puuid: &str) -> Result<(), lam::platform::PatchError> {
         self.inner.reload_game_settings(puuid)
+    }
+
+    fn voice_settings(&self) -> Result<lam::platform::FromLeague<lam::platform::VoiceSettings>, String> {
+        self.inner.voice_settings()
+    }
+
+    fn patch_voice_settings(
+        &self,
+        puuid: &str,
+        changes: &lam::platform::VoiceSettings,
+    ) -> Result<(), lam::platform::PatchError> {
+        self.inner.patch_voice_settings(puuid, changes)
     }
 }
 

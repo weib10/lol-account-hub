@@ -2072,6 +2072,33 @@ test("desktop list and card show this season's record next to each rank; no reco
   assert.equal(p.row("A").findAll("solo")[0].findAll("record")[0].textContent, `3勝 1負 75%（${p.readDay(old)} 讀到）`);
 });
 
+test("a queue read a day or more before the other says when, so the row's one time doesn't vouch for both", async () => {
+  const now = Date.now();
+  const p = page();
+  p.setNow(now);
+  p.S.status = { client: "not_running", job: null, damaged_logins: [], match_history_sites: [] };
+  const flexRead = now - 3 * 86_400_000;
+  await p.load([
+    // 從別的帳號查到的單雙：敗場不明。彈性那次沒查到，留著三天前登入時讀的
+    acct("A", {
+      rank_solo: rank({ state: "Ranked", tier: "GOLD", division: "IV", lp: 30, wins: 16, losses: null, synced_at: now }),
+      rank_flex: rank({ state: "Ranked", tier: "SILVER", division: "I", lp: 12, wins: 5, losses: 5, synced_at: flexRead }),
+    }),
+    acct("B", {
+      rank_solo: rank({ state: "Ranked", tier: "GOLD", division: "IV", lp: 30, wins: 16, losses: null, synced_at: flexRead }),
+      rank_flex: rank({ state: "Ranked", tier: "SILVER", division: "I", lp: 12, wins: 5, losses: null, synced_at: now }),
+    }),
+  ]);
+  p.renderList();
+  const flex = (id) => p.row(id).findAll("nb").find((e) => e.textContent.startsWith("彈性")).textContent;
+  assert.equal(p.row("A").findAll("solo")[0].findAll("record").length, 0, "losses unknown: no win rate");
+  assert.equal(flex("A"), `彈性 銀 I · 12 LP 5勝 5負 50%（${p.readDay(flexRead)} 讀到）`);
+  assert.equal(p.row("B").findAll("solo")[0].findAll("record")[0]?.textContent, `（${p.readDay(flexRead)} 讀到）`, "without a record the date still shows");
+  assert.equal(flex("B"), "彈性 銀 I · 12 LP");
+  const lp = p.renderCard(p.S.accounts.get("B")).findAll("lp")[0];
+  assert.equal(lp.findAll("record")[0]?.textContent, `（${p.readDay(flexRead)} 讀到）`, "the card's solo rank too");
+});
+
 test("relative times tick in place without redrawing the row", async () => {
   const now = Date.now();
   const p = page();
@@ -2864,6 +2891,15 @@ test("phone: each card shows rank crests, this season's record and the account s
   assert.equal(p.inCard(1, "record").length + p.inCard(1, "stats").length, 0);
   assert.equal(p.inCard(2, "crest").length, 0, "nothing read yet: one quiet line, no crests");
   assert.ok(p.cards()[2].textContent.includes("牌位尚未取得"));
+});
+
+test("phone: a rank without losses (read from another account) still says when it was read", async () => {
+  const p = phonePage();
+  p.setNow(new Date(2026, 11, 14, 12).getTime());
+  await p.loaded([{ ...phoneAcct(""),
+    rank_solo: { state: "Ranked", tier: "GOLD", division: "IV", lp: 75, wins: 16, losses: null, synced_at: new Date(2026, 11, 14, 9).getTime() },
+    rank_flex: { state: "Ranked", tier: "SILVER", division: "I", lp: 12, wins: 5, losses: null, synced_at: new Date(2026, 10, 10, 12).getTime() } }]);
+  assert.deepEqual(p.inCard(0, "rank-part").map((e) => e.textContent), ["單雙 金 IV · 75 LP12/14 讀取", "彈性 銀 I · 12 LP11/10 讀取"]);
 });
 
 test("phone: a record or status read in an earlier year carries the year, so last season's numbers don't pass for this week's", async () => {
@@ -3729,6 +3765,27 @@ test("signing in to an account whose game settings differ shows a banner that ca
   p.answer("DELETE", "/api/game-settings/reminder", {});
   await tick();
   assert.equal(p.ids["#banners"].children.length, 0);
+});
+
+test("team voice settings have their own group, readable values, and a failure of theirs is said next to what was applied", async () => {
+  const p = await reminded("B");
+  p.S.status.game_settings.voice = true;
+  const [see, apply] = p.buttons();
+  see.listeners.click();
+  const item = (name, now, saved) => ({ file: "voice", section: "lol-premade-voice", name, now, saved });
+  p.answer("GET", "/api/game-settings/differences", { account_id: "A", items: [
+    item("autoJoin", "false", "true"), item("inputMode", "voiceActivity", "pushToTalk"), item("pushToTalkTeamKey", null, "[z]")] });
+  await tick();
+  const text = p.ids["#dlg-body"].textContent;
+  for (const part of ["語音（3）", "自動加入組隊語音", "自動感應", "按鍵說話（隊伍）", "[z]"]) assert.ok(text.includes(part), `${part}: ${text}`);
+  p.cancel.onclick();
+  await tick();
+  apply.listeners.click();
+  assert.match(p.ids["#dlg-body"].textContent, /隊伍語音.*麥克風目前的靜音/);
+  await p.submit();
+  p.answer("POST", "/api/game-settings/apply", { target: "合成A", changed: 2, refused: 0, unconfirmed: 0, backed_up: false, reconnect: false, voice_error: "LoL 回應 500" });
+  await tick();
+  assert.equal(p.ids["#toast"].textContent, "已套用 2 項到「合成A」；隊伍語音沒有套用（LoL 回應 500）");
 });
 
 test("the account the settings were saved from is asked to save again instead; other accounts and running switches show no reminder", async () => {
