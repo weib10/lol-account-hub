@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Verify (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read Rust toolchain version
+        id: rust-toolchain
+        shell: pwsh
+        run: |
+          $raw = Get-Content -LiteralPath 'lam/rust-toolchain.toml' -Raw
+          if ($raw -match '(?m)^channel\s*=\s*"([^"]+)"') {
+            "channel=$($Matches[1])" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            throw 'Could not parse channel from lam/rust-toolchain.toml'
+          }
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          components: clippy, rustfmt
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: lam
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: 'lam/package-lock.json'
+
+      - name: Check Rust formatting
+        working-directory: lam
+        run: cargo fmt --check
+
+      - name: Install TypeScript checker dependencies
+        working-directory: lam
+        run: npm ci --no-fund --no-audit
+
+      - name: Check web types (tsc)
+        working-directory: lam
+        run: .\node_modules\.bin\tsc.cmd -p tsconfig.json
+
+      - name: Run Clippy
+        working-directory: lam
+        run: cargo clippy --locked --release --all-targets -- -D warnings
+
+      - name: Run Rust tests
+        working-directory: lam
+        run: cargo test --locked --release
+
+      - name: Run web tests
+        working-directory: lam
+        run: node --test tests/web.test.cjs tests/web.adversarial.test.cjs
+
+      - name: Run deploy script tests (PowerShell 5.1)
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\tests\deploy-lam.tests.ps1
+
+      - name: Run release install script tests (PowerShell 5.1)
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\tests\release-install.tests.ps1
