@@ -1,10 +1,10 @@
 ﻿# Runs tools\release-install.ps1 against isolated temp directories and fake task/process/HTTP commands.
 # No Pester dependency; each case runs in its own PowerShell process.
 [CmdletBinding()]
-param([ValidateSet('fresh-install', 'upgrade', 'upgrade-from-other-task', 'uninstall', 'healthz-timeout', 'missing-exe')][string]$Case)
+param([ValidateSet('fresh-install', 'upgrade', 'upgrade-from-other-task', 'uninstall', 'uninstall-from-cwd', 'uninstall-unsafe-dir', 'uninstall-keeps-extra-files', 'wrong-build-running', 'healthz-timeout', 'missing-exe')][string]$Case)
 
 $ErrorActionPreference = 'Stop'
-$AllCases = @('fresh-install', 'upgrade', 'upgrade-from-other-task', 'uninstall', 'healthz-timeout', 'missing-exe')
+$AllCases = @('fresh-install', 'upgrade', 'upgrade-from-other-task', 'uninstall', 'uninstall-from-cwd', 'uninstall-unsafe-dir', 'uninstall-keeps-extra-files', 'wrong-build-running', 'healthz-timeout', 'missing-exe')
 if (-not $Case) {
     foreach ($scenario in $AllCases) {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Case $scenario
@@ -33,15 +33,23 @@ New-Item -ItemType Directory -Force -Path $releaseDir, $dataDir, $programsDir, $
 $sentinelFile = Join-Path $dataDir 'accounts.db'
 Set-Content -LiteralPath $sentinelFile -Value 'synthetic-account-data' -Encoding utf8
 
-# Stage a copy of release-install.ps1 as install.ps1 inside the simulated unzipped Release folder.
+# Verify tools\release-install.ps1 actually has a UTF-8 BOM (required by Windows PowerShell 5.1 for Traditional Chinese text),
+# then copy raw bytes so BOM regressions cannot be masked by the test harness.
+$sourceInstallScript = Join-Path $PSScriptRoot '..\release-install.ps1'
+$bomBytes = [System.IO.File]::ReadAllBytes($sourceInstallScript)
+if ($bomBytes.Length -lt 3 -or $bomBytes[0] -ne 0xEF -or $bomBytes[1] -ne 0xBB -or $bomBytes[2] -ne 0xBF) {
+    throw "tools\release-install.ps1 must be saved with UTF-8 BOM for Windows PowerShell 5.1"
+}
 $fixtureInstallScript = Join-Path $releaseDir 'install.ps1'
-[System.IO.File]::WriteAllText(
-    $fixtureInstallScript,
-    [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\release-install.ps1')),
-    [System.Text.UTF8Encoding]::new($true))
+Copy-Item -LiteralPath $sourceInstallScript -Destination $fixtureInstallScript -Force
 
+$releaseExe = Join-Path $releaseDir 'lam.exe'
 if ($Case -ne 'missing-exe') {
-    Set-Content -LiteralPath (Join-Path $releaseDir 'lam.exe') -Value 'new-lam-exe' -Encoding ascii
+    Set-Content -LiteralPath $releaseExe -Value 'new-lam-exe' -Encoding ascii
+    Set-Item -LiteralPath ('Function:\' + $releaseExe) -Value {
+        'lam 0.1.1 (abc1234)'
+        $global:LASTEXITCODE = 0
+    }
     Set-Content -LiteralPath (Join-Path $releaseDir 'phone-access.ps1') -Value '# synthetic phone-access' -Encoding ascii
     Set-Content -LiteralPath (Join-Path $releaseDir 'LICENSE') -Value 'MIT' -Encoding ascii
     Set-Content -LiteralPath (Join-Path $releaseDir 'Inter-LICENSE.txt') -Value 'OFL-1.1' -Encoding ascii
@@ -86,12 +94,15 @@ if ($Case -eq 'upgrade-from-other-task') {
     $global:TestProcesses = @([pscustomobject]@{ ProcessId = 2002; ExecutablePath = $otherExe })
 }
 
-if ($Case -eq 'uninstall') {
+if ($Case -in @('uninstall', 'uninstall-from-cwd', 'uninstall-keeps-extra-files')) {
     New-Item -ItemType Directory -Force -Path $installDir | Out-Null
     $installedScript = Join-Path $installDir 'install.ps1'
     Copy-Item -LiteralPath $fixtureInstallScript -Destination $installedScript -Force
     Set-Content -LiteralPath $installedExe -Value 'installed-lam-exe' -Encoding ascii
     Set-Content -LiteralPath (Join-Path $installDir 'phone-access.ps1') -Value '# phone' -Encoding ascii
+    if ($Case -eq 'uninstall-keeps-extra-files') {
+        Set-Content -LiteralPath (Join-Path $installDir 'user-notes.txt') -Value 'keep-me' -Encoding ascii
+    }
     Set-Content -LiteralPath $programsLink -Value 'fake-shortcut' -Encoding ascii
     Set-Content -LiteralPath $desktopLink -Value 'fake-shortcut' -Encoding ascii
     $global:TestTask = [pscustomobject]@{
@@ -186,7 +197,8 @@ function Invoke-RestMethod {
     $global:TestHealthPolls++
     if ($Uri -ne 'http://127.0.0.1:41749/healthz') { throw "Unexpected healthz URI: $Uri" }
     if (-not $global:TestHealthRunning) { throw 'Synthetic helper is not responding' }
-    [pscustomobject]@{ app = 'lol-account-manager'; build = 'abc1234' }
+    $build = if ($Case -eq 'wrong-build-running') { 'old9999' } else { 'abc1234' }
+    [pscustomobject]@{ app = 'lol-account-manager'; build = $build }
 }
 
 try {
@@ -201,22 +213,51 @@ try {
         exit 0
     }
 
-    if ($Case -eq 'uninstall') {
-        & (Join-Path $installDir 'install.ps1') -Uninstall -InstallDir $installDir -ProgramsDir $programsDir -DesktopDir $desktopDir
-        if ($LASTEXITCODE -ne 0) { throw "Uninstall exited with $LASTEXITCODE" }
+    if ($Case -eq 'uninstall-unsafe-dir') {
+        foreach ($badDir in @($env:LOCALAPPDATA, $dataDir)) {
+            $threw = $false
+            try {
+                & $fixtureInstallScript -Uninstall -InstallDir $badDir -ProgramsDir $programsDir -DesktopDir $desktopDir
+            } catch {
+                $threw = $true
+            }
+            if (-not $threw) { throw "Expected unsafe InstallDir '$badDir' to be rejected" }
+        }
+        if (-not (Test-Path -LiteralPath $sentinelFile)) { throw 'Sentinel account data missing after unsafe dir guard test' }
+        exit 0
+    }
+
+    if ($Case -in @('uninstall', 'uninstall-from-cwd', 'uninstall-keeps-extra-files')) {
+        $prevLoc = Get-Location
+        try {
+            if ($Case -eq 'uninstall-from-cwd') {
+                Set-Location -LiteralPath $installDir
+                & '.\install.ps1' -Uninstall -InstallDir $installDir -ProgramsDir $programsDir -DesktopDir $desktopDir
+            } else {
+                & (Join-Path $installDir 'install.ps1') -Uninstall -InstallDir $installDir -ProgramsDir $programsDir -DesktopDir $desktopDir
+            }
+            if ($LASTEXITCODE -ne 0) { throw "Uninstall exited with $LASTEXITCODE" }
+        } finally {
+            Set-Location -LiteralPath $prevLoc.ProviderPath
+        }
         if ($global:TestUnregistered -ne 1) { throw 'Expected LAM-AtLogon to be unregistered once' }
         if (Test-Path -LiteralPath $programsLink) { throw 'Start Menu shortcut was not removed' }
         if (Test-Path -LiteralPath $desktopLink) { throw 'Desktop shortcut was not removed' }
         if ($global:TestStoppedPids -notcontains 3003) { throw 'Expected running installed lam.exe (3003) to be stopped' }
         if ($global:TestStoppedPids -contains 4004) { throw 'Uninstall must not stop lam.exe outside InstallDir (4004)' }
-        if (Test-Path -LiteralPath $installDir) { throw 'InstallDir was not removed' }
+        if (Test-Path -LiteralPath $installedExe) { throw 'Installed lam.exe was not removed' }
+        if ($Case -eq 'uninstall-keeps-extra-files') {
+            if (-not (Test-Path -LiteralPath (Join-Path $installDir 'user-notes.txt'))) { throw 'Uninstall deleted non-managed user file!' }
+        } else {
+            if (Test-Path -LiteralPath $installDir) { throw 'InstallDir was not removed' }
+        }
         if (-not (Test-Path -LiteralPath $sentinelFile)) { throw 'User account data was deleted during uninstall!' }
         exit 0
     }
 
-    if ($Case -eq 'healthz-timeout') {
+    if ($Case -in @('healthz-timeout', 'wrong-build-running')) {
         & $fixtureInstallScript -InstallDir $installDir -ProgramsDir $programsDir -DesktopDir $desktopDir
-        if ($LASTEXITCODE -ne 1) { throw "Expected exit code 1 on healthz timeout, got $LASTEXITCODE" }
+        if ($LASTEXITCODE -ne 1) { throw "Expected exit code 1 on $Case, got $LASTEXITCODE" }
         if ($global:TestTaskRuns -ne 1) { throw 'Expected scheduled task to be launched once' }
         if ($global:TestHealthPolls -lt 1) { throw 'Expected at least one healthz poll' }
         if (-not (Test-Path -LiteralPath $sentinelFile)) { throw 'User account data missing' }

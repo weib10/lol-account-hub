@@ -60,14 +60,14 @@ if ($Enable) {
     $json = [ordered]@{ host = $host_; port = $ServePort; owner_login = $login } | ConvertTo-Json -Compress
     [IO.File]::WriteAllText($Remote, $json, (New-Object Text.UTF8Encoding $false))
     Write-Host "已開啟：手機開著 Tailscale，用 Safari 開 https://${host_}:$ServePort/m/"
-    Write-Host '接著在管理頁「設定 → 手機」按「配對手機」'
+    Write-Host '接著在管理頁「設定與備份 → 手機」按「配對手機」'
     exit 0
 }
 
 if ($Disable) {
     & $ts serve "--https=$ServePort" off | Out-Host
     if (Test-Path $Remote) { Remove-Item $Remote -Force }
-    Write-Host '已關閉手機存取（配對過的手機留著；要移除到管理頁「設定 → 手機」）'
+    Write-Host '已關閉手機存取（配對過的手機留著；要移除到管理頁「設定與備份 → 手機」）'
     exit 0
 }
 

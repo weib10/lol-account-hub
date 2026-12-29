@@ -4736,7 +4736,7 @@ async fn a_read_that_finds_league_already_gone_is_not_recorded() {
 #[tokio::test]
 async fn no_lockfile_before_the_read_does_not_wait_for_league_to_close() {
     use lam::platform::{LeagueState, NO_LEAGUE_LOCKFILE};
-    let h = h();
+    let h = h_timed(Timing { shutdown: Duration::from_secs(5), ..fast_timing() });
     h.unlock().await;
     let id = h.linked("Alpha", "puuid-a", b"blob-a").await;
     h.riot.s().league = LeagueState::Unknown(NO_LEAGUE_LOCKFILE.into());
@@ -4744,8 +4744,8 @@ async fn no_lockfile_before_the_read_does_not_wait_for_league_to_close() {
     h.riot.s().status = Err(NO_LEAGUE_LOCKFILE.into());
     let started = std::time::Instant::now();
     h.ok("POST", "/api/sync", None).await;
-    // fast_timing 的 shutdown 是 1 秒：等了就超過
-    assert!(started.elapsed() < std::time::Duration::from_millis(500), "waited {:?}", started.elapsed());
+    // shutdown 設為 5 秒：如果卡去等 LoL 關閉會遠超過 3 秒，同時保留足夠餘裕給忙碌的 CI 機器
+    assert!(started.elapsed() < std::time::Duration::from_secs(3), "waited {:?}", started.elapsed());
     let acc = h.account(&id).await;
     assert!(acc["rank_solo"]["last_error"].is_object() && acc["status"]["last_error"].is_object(), "{acc}");
 }
@@ -5101,7 +5101,7 @@ async fn switch_stages(h: &H, id: &str) -> (Vec<String>, Value) {
 /// （不跳「等你登入」、不把保存的登入標成失效）。持續超過 `login_settle` 才算
 #[tokio::test]
 async fn a_brief_login_screen_before_the_automatic_sign_in_is_not_an_expired_login() {
-    let h = h_timed(Timing { login_settle: Duration::from_millis(600), ..fast_timing() });
+    let h = h_timed(Timing { login_settle: Duration::from_millis(1500), ..fast_timing() });
     h.unlock().await;
     let a = h.linked("Alpha", "puuid-a", b"blob-a").await;
     h.linked("Beta", "puuid-b", b"blob-b").await;

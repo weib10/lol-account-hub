@@ -1619,25 +1619,35 @@ async fn after_a_game_the_sync_waits_for_both_the_lp_and_the_record() {
         lam::rank::request_sync(&h.app, true);
         count
     };
-    let settle = || tokio::time::sleep(Duration::from_millis(300));
+    let wait_reads = |reads: &Arc<std::sync::atomic::AtomicUsize>, want: usize| {
+        let reads = reads.clone();
+        async move {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            while reads.load(Ordering::SeqCst) < want && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            // 等最後一次寫入落盤，並確認背景重試已經停下來、沒有繼續多讀
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
 
     // LP 先到，下一次才讀到勝敗
     let reads = after_game(vec![gold(94, 4, 3), gold(94, 5, 3)]);
-    settle().await;
+    wait_reads(&reads, 2).await;
     let acc = h.account(&a).await;
     assert_eq!((&acc["rank_solo"]["lp"], &acc["rank_solo"]["wins"]), (&json!(94), &json!(5)), "{acc}");
     assert_eq!(reads.load(Ordering::SeqCst), 2, "stops once both moved");
 
     // 勝敗先到，下一次才讀到 LP
     let reads = after_game(vec![gold(94, 5, 4), gold(70, 5, 4)]);
-    settle().await;
+    wait_reads(&reads, 2).await;
     let acc = h.account(&a).await;
     assert_eq!((&acc["rank_solo"]["lp"], &acc["rank_solo"]["losses"]), (&json!(70), &json!(4)), "{acc}");
     assert_eq!(reads.load(Ordering::SeqCst), 2);
 
     // 輸了 LP 不動：勝敗動了、再一次 LP 還是一樣就停（fast_timing 最多試 3 次）
     let reads = after_game(vec![gold(70, 5, 5)]);
-    settle().await;
+    wait_reads(&reads, 2).await;
     assert_eq!(h.account(&a).await["rank_solo"]["losses"], 5);
     assert_eq!(reads.load(Ordering::SeqCst), 2, "does not use up every retry when the game moved no LP");
 }
@@ -2171,7 +2181,11 @@ async fn decay_days_that_arrive_late_are_read_again_and_do_not_erase_the_old_one
     let reads = Arc::new(vec![read("DIAMOND", Decay::Unread), read("DIAMOND", Decay::Days(8))]);
     h.riot.s().during_league_read = Some(scripted_ranked(reads, count.clone()));
     lam::rank::request_sync(&h.app, false);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while count.load(Ordering::SeqCst) < 2 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(count.load(Ordering::SeqCst), 2, "reads once more, then stops");
     let r = h.account(&a).await["rank_solo"].clone();
     assert_eq!((&r["decay_days"], &r["decay_read_at"]), (&json!(8), &json!(T0 + 60_000)), "{r}");

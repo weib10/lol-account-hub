@@ -2,6 +2,6 @@
   "private": true,
   "description": "只用來跑前端型別檢查（tsc --noEmit），網頁本身沒有建置步驟",
   "devDependencies": {
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }

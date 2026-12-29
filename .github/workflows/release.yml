@@ -7,25 +7,32 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.1.0). Leave empty for a dry-run build and artifact upload.'
+        description: 'Release tag (e.g. v0.1.1). Leave empty for a dry-run build and artifact upload.'
         required: false
         type: string
         default: ''
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  release:
-    name: Build and Release (Windows x64)
+  build:
+    name: Build & Verify (Windows x64)
     runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      publish: ${{ steps.meta.outputs.publish }}
+      zip_name: ${{ steps.meta.outputs.zip_name }}
+      artifact_name: lol-account-hub-${{ steps.meta.outputs.tag }}-windows-x64
 
     steps:
       - name: Checkout (full history for build.rs commit SHA)
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -51,6 +58,16 @@ jobs:
           if ($tag -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
             throw "Invalid release tag format: $tag"
           }
+          if ($publish -eq 'true' -and $tag -match '^v(\d+\.\d+\.\d+(?:[-+].+)?)$') {
+            $expectedVer = $Matches[1]
+            $cargoRaw = Get-Content -LiteralPath 'lam/Cargo.toml' -Raw
+            if ($cargoRaw -match '(?m)^version\s*=\s*"([^"]+)"') {
+              $crateVer = $Matches[1]
+              if ($crateVer -ne $expectedVer) {
+                throw "Release tag '$tag' does not match lam/Cargo.toml version '$crateVer'"
+              }
+            }
+          }
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "publish=$publish" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "zip_name=lol-account-hub-$tag-windows-x64.zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -67,18 +84,18 @@ jobs:
           }
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           components: clippy, rustfmt
 
       - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: lam
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: 'npm'
@@ -164,7 +181,7 @@ jobs:
           Write-Host "SHA256SUMS: $hash  $zipName"
 
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: lol-account-hub-${{ steps.meta.outputs.tag }}-windows-x64
           path: |
@@ -172,12 +189,26 @@ jobs:
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
-      - name: Publish GitHub Release
-        if: steps.meta.outputs.publish == 'true'
-        uses: softprops/action-gh-release@v2
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
+        with:
+          tag_name: ${{ needs.build.outputs.tag }}
           generate_release_notes: true
           files: |
-            dist/${{ steps.meta.outputs.zip_name }}
+            dist/${{ needs.build.outputs.zip_name }}
             dist/SHA256SUMS.txt

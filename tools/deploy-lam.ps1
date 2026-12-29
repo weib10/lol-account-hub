@@ -256,11 +256,14 @@ try {
             Invoke-Step "npm ci（typescript $tscWant）" { & npm.cmd ci --no-fund --no-audit --loglevel=error }
         }
         Invoke-Step 'web type check (tsc)' { & (Join-Path $Crate 'node_modules\.bin\tsc.cmd') -p tsconfig.json }
-        Invoke-Step 'cargo clippy'      { & $Cargo clippy --release --all-targets --quiet -- -D warnings }
-        Invoke-Step 'cargo test'        { & $Cargo test --release --quiet }
+        Invoke-Step 'cargo clippy'      { & $Cargo clippy --locked --release --all-targets --quiet -- -D warnings }
+        Invoke-Step 'cargo test'        { & $Cargo test --locked --release --quiet }
         Invoke-Step 'web regression tests' { & node --test tests/web.test.cjs tests/web.adversarial.test.cjs }
         Invoke-Step 'deployment regression tests' {
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'tools\tests\deploy-lam.tests.ps1')
+        }
+        Invoke-Step 'release install regression tests' {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'tools\tests\release-install.tests.ps1')
         }
     }
     if ($CheckOnly) {

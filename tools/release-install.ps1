@@ -29,15 +29,54 @@ $ErrorActionPreference = 'Stop'
 
 $Task           = 'LAM-AtLogon'
 $LinkName       = '開啟帳號管理.lnk'
-$DataDir        = Join-Path $env:LOCALAPPDATA 'lol-account-manager'
+$DataDir        = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'lol-account-manager')).TrimEnd('\')
 $InstallDir     = [System.IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
 if ($InstallDir.Length -eq 2 -and $InstallDir[1] -eq ':') { $InstallDir += '\' }
 $Exe            = Join-Path $InstallDir 'lam.exe'
 $CompanionFiles = @('phone-access.ps1', 'LICENSE', 'Inter-LICENSE.txt', 'THIRD_PARTY_LICENSES.txt')
+$ManagedFiles   = @('lam.exe', 'install.ps1') + $CompanionFiles
 $Links          = @(
     (Join-Path $ProgramsDir $LinkName),
     (Join-Path $DesktopDir $LinkName)
 )
+
+function Assert-SafeInstallDir([string]$DirPath) {
+    $norm = [System.IO.Path]::GetFullPath($DirPath).TrimEnd('\')
+    $root = [System.IO.Path]::GetPathRoot($norm)
+    if ($root -and ($norm -ieq $root.TrimEnd('\'))) {
+        throw "拒絕操作不安全的安裝路徑：$DirPath（不可為磁碟根目錄）"
+    }
+    $forbidden = @(
+        $DataDir,
+        $env:USERPROFILE,
+        $env:LOCALAPPDATA,
+        $env:APPDATA,
+        $env:TEMP,
+        $env:TMP,
+        $env:SystemRoot,
+        $env:ProgramFiles,
+        ${env:ProgramFiles(x86)}
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object {
+        [System.IO.Path]::GetFullPath($_).TrimEnd('\')
+    }
+    foreach ($bad in $forbidden) {
+        if ($norm -ieq $bad) {
+            throw "拒絕操作不安全的安裝路徑：$DirPath（不可為系統、使用者或帳號資料目錄）"
+        }
+    }
+    if ($DataDir.StartsWith($norm + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "拒絕操作不安全的安裝路徑：$DirPath（不可為帳號資料夾的上層目錄）"
+    }
+}
+
+function Get-ExpectedBuild([string]$ExePath) {
+    $v = & $ExePath --version | Out-String
+    if ($LASTEXITCODE -ne 0) {
+        throw "無法執行 $ExePath --version（rc=$LASTEXITCODE）"
+    }
+    if ($v -match '\(([^)]+)\)') { return $Matches[1] }
+    throw "無法從 $ExePath --version 讀取版本號：$($v.Trim())"
+}
 
 # 與 lam::port()（lam\src\lib.rs）及 tools\deploy-lam.ps1 同一套規則：
 # LAM_PORT 優先，其次 %LOCALAPPDATA%\lol-account-manager\port.txt，預設 41739。
@@ -88,22 +127,27 @@ function Get-ExistingTaskExePaths {
     return $paths
 }
 
-function Wait-Healthz([int]$Port, [int]$TimeoutSeconds = 15) {
+function Wait-Healthz([int]$Port, [string]$ExpectedBuild, [int]$TimeoutSeconds = 15) {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $mismatchBuild = $null
     while ((Get-Date) -lt $deadline) {
         try {
             $v = Invoke-RestMethod "http://127.0.0.1:$Port/healthz" -TimeoutSec 3
             if ($v -and ($v.app -eq 'lol-account-manager')) {
-                return $v
+                if ([string]::IsNullOrWhiteSpace($ExpectedBuild) -or ($v.build -eq $ExpectedBuild)) {
+                    return [pscustomobject]@{ Ok = $true; Health = $v; MismatchBuild = $null }
+                }
+                $mismatchBuild = [string]$v.build
             }
         } catch {}
         Start-Sleep -Milliseconds 500
     }
-    return $null
+    return [pscustomobject]@{ Ok = $false; Health = $null; MismatchBuild = $mismatchBuild }
 }
 
 # ---------------------------------------------------------------- 解除安裝
 if ($Uninstall) {
+    Assert-SafeInstallDir -DirPath $InstallDir
     if (Get-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue) {
         Unregister-ScheduledTask -TaskName $Task -Confirm:$false
         Write-Host "已移除排程 $Task"
@@ -116,21 +160,48 @@ if ($Uninstall) {
     }
     Stop-LamAtPath -TargetPath $Exe
     if (Test-Path -LiteralPath $InstallDir) {
-        Remove-Item -LiteralPath $InstallDir -Recurse -Force
-        Write-Host "已移除安裝資料夾 $InstallDir"
+        # 若目前工作目錄就在安裝資料夾內，先切出去以免 Windows 鎖住資料夾句柄導致無法刪除
+        $cwd = [System.IO.Path]::GetFullPath((Get-Location).ProviderPath).TrimEnd('\')
+        if (($cwd -ieq $InstallDir) -or $cwd.StartsWith($InstallDir + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+            $fallbackDir = if ($env:LOCALAPPDATA -and (Test-Path -LiteralPath $env:LOCALAPPDATA)) { $env:LOCALAPPDATA } else { [System.IO.Path]::GetTempPath() }
+            Set-Location -LiteralPath $fallbackDir
+        }
+        foreach ($name in $ManagedFiles) {
+            $item = Join-Path $InstallDir $name
+            if (Test-Path -LiteralPath $item) {
+                Remove-Item -LiteralPath $item -Force
+            }
+        }
+        $remaining = @(Get-ChildItem -LiteralPath $InstallDir -Force -ErrorAction SilentlyContinue)
+        if ($remaining.Count -eq 0) {
+            try {
+                Remove-Item -LiteralPath $InstallDir -Force
+                Write-Host "已移除安裝資料夾 $InstallDir"
+            } catch {
+                Write-Host "已移除程式檔案，但無法刪除空資料夾 $InstallDir（可能被其他視窗占用）：$($_.Exception.Message)"
+            }
+        } else {
+            Write-Host "已移除程式檔案；安裝資料夾 $InstallDir 尚有其他使用者檔案，因此保留該資料夾。"
+        }
+    }
+    if (Test-Path -LiteralPath (Join-Path $DataDir 'remote.json')) {
+        Write-Host "提醒：偵測到手機存取設定（remote.json）；若不再使用，請執行 tailscale serve --https=8443 off 並刪除該檔。"
     }
     Write-Host "解除安裝完成。帳號資料仍保留在：$DataDir"
     exit 0
 }
 
 # ---------------------------------------------------------------- 安裝／升級
+Assert-SafeInstallDir -DirPath $InstallDir
+
 $SourceExe = Join-Path $PSScriptRoot 'lam.exe'
 if (-not (Test-Path -LiteralPath $SourceExe)) {
     throw "找不到 $SourceExe。請確認已完整解壓縮 Release ZIP，並從解壓後的資料夾執行此腳本。"
 }
 
-# 先驗證埠號設定，避免停掉舊版後才失敗
+# 先驗證埠號設定與新版 exe 版本，避免停掉舊版後才失敗
 $Port = Get-Port
+$ExpectedBuild = Get-ExpectedBuild -ExePath $SourceExe
 
 # 停止目標安裝路徑及舊排程指向的任何 lam.exe（例如從原始碼 bin\ 遷移過來）
 $stopTargets = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
@@ -215,22 +286,30 @@ while ($true) {
 }
 
 & schtasks.exe /Run /TN $Task | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw "啟動排程 $Task 失敗（schtasks 結束碼：$LASTEXITCODE）。請檢查 Windows 工作排程器或直接點擊桌面捷徑啟動。"
+}
 
-$health = Wait-Healthz -Port $Port -TimeoutSeconds 15
-if ($health) {
-    $buildInfo = if ($health.build) { "（版本：$($health.build)）" } else { '' }
+$waitResult = Wait-Healthz -Port $Port -ExpectedBuild $ExpectedBuild -TimeoutSeconds 15
+if ($waitResult.Ok) {
+    $buildInfo = if ($waitResult.Health.build) { "（版本：$($waitResult.Health.build)）" } else { '' }
     Write-Host "助手已成功啟動並回應 http://127.0.0.1:$Port/healthz $buildInfo"
     Write-Host "之後可直接點擊桌面或開始功能表的「開啟帳號管理」捷徑開啟管理頁。"
     Write-Host "下載並解壓縮的安裝資料夾現在可以安全刪除。"
     Write-Host "升級：下載新版 Release 解壓縮後，再執行一次 install.ps1。"
-    Write-Host "解除安裝：powershell -NoProfile -ExecutionPolicy Bypass -File `"$InstallDir\install.ps1`" -Uninstall（或從新版解壓資料夾執行 .\install.ps1 -Uninstall）"
+    Write-Host "解除安裝：powershell -NoProfile -ExecutionPolicy Bypass -File `"$InstallDir\install.ps1`" -Uninstall"
     Write-Host "帳號資料儲存在：$DataDir"
     if ($copiedFiles -contains 'phone-access.ps1') {
         Write-Host "選用手機存取腳本已複製到：$InstallDir\phone-access.ps1"
     }
     exit 0
 } else {
-    Write-Host "警告：已註冊排程與捷徑，但 15 秒內 http://127.0.0.1:$Port/healthz 尚未回應。"
+    if ($waitResult.MismatchBuild) {
+        Write-Host "警告：http://127.0.0.1:$Port/healthz 回應的是另一個版本（$($waitResult.MismatchBuild)），而非剛安裝的版本（$ExpectedBuild）。"
+        Write-Host "請檢查是否有從其他資料夾手動啟動的 lam.exe 正在占用埠 $Port，關閉後再重新啟動。"
+    } else {
+        Write-Host "警告：已註冊排程與捷徑，但 15 秒內 http://127.0.0.1:$Port/healthz 尚未回應預期版本（$ExpectedBuild）。"
+    }
     Write-Host "請檢查記錄檔：$(Join-Path $DataDir 'lam.log')"
     Write-Host "也可以直接點擊桌面或開始功能表的「開啟帳號管理」捷徑手動啟動。"
     exit 1

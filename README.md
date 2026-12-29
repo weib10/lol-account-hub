@@ -29,7 +29,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 
 - **驗證雜湊值**：可在 PowerShell 執行 `Get-FileHash .\lol-account-hub-<version>-windows-x64.zip -Algorithm SHA256`，與同頁的 `SHA256SUMS.txt` 比對。
 - **Windows SmartScreen 警告**：目前發布的 `lam.exe` 未經商業程式碼簽章，下載或首次執行時 Windows SmartScreen 可能會跳出「Windows 已保護您的電腦」警告；請確認是從官方 GitHub Releases 下載並核對 `SHA256SUMS.txt` 後再選擇「其他資訊 → 仍要執行」。
-- **移除**：執行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall`（帳號資料保留在 `%LOCALAPPDATA%\lol-account-manager`）。
+- **移除**：執行 `powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\lol-account-hub\install.ps1" -Uninstall`（或從解壓資料夾執行 `.\install.ps1 -Uninstall`；帳號資料保留在 `%LOCALAPPDATA%\lol-account-manager`）。
 
 ### 從原始碼建置（開發者）
 
@@ -127,6 +127,7 @@ LAM_WEB_DIR=$PWD/web cargo run --example demo -- ...   # 網頁檔即時從磁�
 ```powershell
 node --test lam/tests/web.test.cjs lam/tests/web.adversarial.test.cjs
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/tests/deploy-lam.tests.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/tests/release-install.tests.ps1
 ```
 
 部署腳本預設也會跑這些測試；`-SkipTests` 一併略過。測試只用合成資料與隔離資料夾，不操作正式助手或 Riot Client。
