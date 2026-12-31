@@ -435,7 +435,7 @@ fn db_err(e: rusqlite::Error) -> String {
 }
 
 fn is_unique_violation(e: &rusqlite::Error) -> bool {
-    matches!(e, rusqlite::Error::SqliteFailure(f, _) if f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
+    matches!(e, rusqlite::Error::SqliteFailure(f, _) if f.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
 }
 
 /// 配出去過的最大欄位 id（AUTOINCREMENT 的序號；還沒配過就是 0）
