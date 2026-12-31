@@ -1,5 +1,5 @@
 // 不碰真的 Riot 客戶端也能操作管理頁：fakes ＋ 範例帳號。
-//   cargo run --example demo -- <資料夾> [埠]
+//   cargo run --example demo -- <資料夾> [埠，預設 41750]
 // 啟動後印出一次性的開啟網址（60 秒內有效）；之後同一個瀏覽器直接開 http://127.0.0.1:<埠>/ 即可。
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use serde_json::json;
 fn main() {
     let mut args = std::env::args().skip(1);
     let dir = std::path::PathBuf::from(args.next().expect("用法：demo <資料夾> [埠]"));
-    let port: u16 = args.next().and_then(|p| p.parse().ok()).unwrap_or(41740);
+    let port: u16 = args.next().and_then(|p| p.parse().ok()).unwrap_or(41750);
     let fresh = !dir.join("accounts.db").exists();
     let dir_for_league = dir.clone();
 
