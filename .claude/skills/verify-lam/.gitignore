@@ -1,0 +1,3 @@
+# 執行證據（截圖、紀錄）留在本機，不進 repo
+evidence/
+__pycache__/

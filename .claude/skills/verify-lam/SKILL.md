@@ -1,0 +1,62 @@
+---
+name: verify-lam
+description: Drive the lol-account-hub (lam.exe) management page in a real Chrome/Edge against the fake-Riot demo and capture screenshots. Use after changing lam/web or anything the page shows, before calling a UI change done, or when asked for screenshots of the page. The repo's own web tests run on a fake DOM and cannot see layout, overlap or clicks that miss.
+---
+
+# Verify the lam management page
+
+Surface: the desktop web page served by the Rust helper. Everything runs on `cargo run --example demo`'s binary: fake Riot client, fake Windows Hello, fake clipboard, synthetic accounts, a temp data dir.
+
+**Never drive the installed helper.** It owns port 41739, plus 41740 when phone access is on, so the README's example port 41740 can collide with it. The script picks a free port and refuses both. Do not touch `%LOCALAPPDATA%\lol-account-manager`, `bin\lam.exe`, or a real Riot Client.
+
+Needs: cargo, Python with `playwright` (`pip install playwright`), and installed Chrome or Edge. `playwright install` is not needed; the browser runs headless with a throwaway profile.
+
+## Run
+
+From the repo root:
+
+```bash
+python .claude/skills/verify-lam/scripts/verify.py run                  # every journey, about 11 s once built
+python .claude/skills/verify-lam/scripts/verify.py run switch backup    # only these
+python .claude/skills/verify-lam/scripts/verify.py run --script my.py   # your own `def journey(d): ...`
+```
+
+Each journey gets its own demo and goes launch → doctor → drive → evidence → teardown. Exit 0 means all passed. The build is incremental and embeds `lam/web`, so edited web files are picked up.
+
+**Then open the screenshots and look at them.** The checks prove things are present, uncovered and working. They do not judge colour, contrast, alignment or wording.
+
+If your change is not covered by a journey in [`features/`](features/README.md), write one with `--script`, and move it into `scripts/journeys.py` if the feature is there to stay. The helpers (`see`, `until`, `toast`, `menu`, `dialog`, `confirm`, `shot`, `league`) are in `scripts/verify.py`, class `Driver`.
+
+## Launch by hand
+
+```bash
+python .claude/skills/verify-lam/scripts/verify.py up       # prints a one-time URL, valid 60 s
+python .claude/skills/verify-lam/scripts/verify.py doctor
+python .claude/skills/verify-lam/scripts/verify.py down
+```
+
+Ready means the demo printed its `/bootstrap?code=` URL and `/healthz` answers; seeding is finished by then. One `up` at a time. `run` never uses it, so both can go side by side.
+
+## Doctor
+
+Read-only. Passes when the port is owned by the pid we started, `/healthz` says `lol-account-manager`, and the served JS and CSS equal `lam/web` on disk. `run` does this before every drive. "stale demo.exe" means rebuild.
+
+## Drive
+
+Playwright, by role and accessible name; account rows by nickname (`d.row("副號")`). `d.see` is stricter than Playwright's "visible": it also fails when the element is transparent, off screen or covered.
+
+## Evidence
+
+`.claude/skills/verify-lam/evidence/<time>/<journey>/`: `report.md` (every check, in order), numbered screenshots, and on failure `NN-FAILED.png` plus `FAILED.aria.txt`. Gitignored; teardown never removes it. Delete old runs by hand.
+
+A proof needs the action and the state after it. For anything saved, reload the page and check again. Report a journey that did not run as not run.
+
+## Cleanup
+
+`run` and `down` kill only the pid they started, after checking it is `demo.exe`, and delete its data dir under `%TEMP%\lam-verify`. If a run was killed midway, a leftover `demo.exe` blocks the next build ("Access denied"). Find it, check that its path is this repo's `lam\target\debug\examples`, and stop it by pid.
+
+## What this cannot prove
+
+- Real Riot Client, LoL, Windows Hello, DPAPI and the real clipboard: all faked in the demo.
+- The phone page (`/m/`) and passkey pairing: they need Tailscale and HTTPS. See `lam/tests/phone.rs`.
+- Installing and deploying: see `tools/tests/`.
