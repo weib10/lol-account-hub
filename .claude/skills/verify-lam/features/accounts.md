@@ -19,7 +19,7 @@ Add an account by hand, edit it in place, pin it, archive it, and delete it for 
 
 Preconditions: baseline.
 
-- `verify.py run accounts`. Pin, notes, field value and deletion are checked again after a reload.
+- `verify.py run accounts`. Pin, notes and field value are checked again after a reload; deletion is checked in both the list and the archive.
 
 ## Gotchas
 

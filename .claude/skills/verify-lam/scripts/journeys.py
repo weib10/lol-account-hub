@@ -47,12 +47,12 @@ def browse(d):
     d.until("cards layout has every account", lambda: p.locator("#list .card").count(), 3)
     for name in ("主號", "副號", "新號"):
         d.see(f"{name} card can be seen", d.row(name).locator(".nick"))
-    d.see("card keeps the switch button", d.button("切換", d.row("副號")))
+    d.ready("card keeps the switch button", d.button("切換", d.row("副號")))
     d.shot("cards")
     d.button("清單").click()
     for width in (1000, 700, 420):
         p.set_viewport_size({"width": width, "height": 900})
-        d.see(f"{width}px: 切換 is reachable", d.button("切換", d.row("副號")))
+        d.ready(f"{width}px: 切換 is reachable", d.button("切換", d.row("副號")))
         d.no_sideways_scroll(f"{width}px")
     d.shot("narrow")
 
@@ -104,24 +104,30 @@ def accounts(d):
     d.toast("已永久刪除")
     views.get_by_role("button", name="使用中").click()
     d.reload()
-    d.until("after reload: deleted for good", lambda: sorted(d.names()), sorted(["主號", "副號", "新號"]))
+    d.until("after reload: the other accounts are untouched", lambda: sorted(d.names()), sorted(["主號", "副號", "新號"]))
+    views.get_by_role("button", name="封存").click()
+    d.see("after reload: the archive is empty too", p.locator("#empty-text"))
+    d.until("deleted for good", d.names, [])
 
 
 def credentials(d):
     lock = d.page.locator("#lock")
     row = d.row("主號")
     d.see("starts locked", lock.filter(has_text="已鎖定"))
-    for name in ("複製帳號", "複製密碼"):
+    for name, field in (("複製帳號", "login_name"), ("複製密碼", "password")):
         b = d.button(name, row)
-        with d.page.expect_response(lambda r: r.url.endswith("/copy") and r.status == 200):
+        with d.page.expect_response(lambda r: r.url.endswith("/copy") and r.status == 200) as copied:
             b.click()
+        d.ok(f"{name} asks for {field}", copied.value.request.post_data_json == {"field": field}, str(copied.value.request.post_data))
         d.see(f"{name} turns into a check mark", b.locator(".ico-done"))
         d.shot(name)
         d.gone(f"{name} check mark goes away", b.locator(".ico-done"))
     d.see("copying the password unlocked the page", lock.filter(has_text="已解鎖"))
-    d.ok("the password itself is nowhere in the page", "demo-pw" not in d.page.content())
+    d.not_in_page("the password itself is nowhere in the page", "demo-pw")
     lock.click()
-    d.see("lock button locks again", lock.filter(has_text="已鎖定"))
+    d.see("lock button says locked", lock.filter(has_text="已鎖定"))
+    d.reload()
+    d.see("after reload: the helper is locked again", lock.filter(has_text="已鎖定"))
     d.shot("locked-again")
 
 
@@ -131,12 +137,12 @@ def switch(d):
     d.toast("完成：已登入「副號」")
     d.see("副號 is now the signed-in row", d.row("副號").get_by_text("目前登入", exact=True))
     d.see("client line follows", p.locator("#client-line", has_text="目前登入：副號"))
-    d.see("主號 can be switched back to", d.button("切換", d.row("主號")))
+    d.ready("主號 can be switched back to", d.button("切換", d.row("主號")))
     d.shot("switched")
 
     d.league("ChampSelect")
     d.until("champ select disables 切換", lambda: d.button("切換", d.row("主號")).get_attribute("aria-disabled"), "true")
-    d.see("the reason is on the page", p.locator("#client-line", has_text="選角中"))
+    d.see("the reason is on the page", p.locator("#client-line", has_text="現在不能切換帳號"))
     posts = []
     p.on("request", lambda r: posts.append(r.url) if r.method == "POST" and r.url.endswith("/api/switch") else None)
     d.button("切換", d.row("主號")).click(force=True)
@@ -151,12 +157,15 @@ def switch(d):
     dlg.get_by_label("鎖定原因標籤").fill("驗證先別開")
     d.button("儲存鎖定", dlg).click()
     d.toast("已鎖定帳號")
+    d.reload()
     d.see("reason chip is on the row", d.row("主號").get_by_text("驗證先別開"))
     d.see("main button says it is locked", d.button("帳號已鎖定", d.row("主號")))
     d.shot("account-locked")
     d.menu("主號", "解除帳號鎖定…")
     d.confirm(d.dialog("解除帳號鎖定"), "解除鎖定")
-    d.see("unlocked account can be switched to again", d.button("切換", d.row("主號")))
+    d.ready("unlocked account can be switched to at once", d.button("切換", d.row("主號")))
+    d.reload()
+    d.ready("after reload: unlocked account can be switched to again", d.button("切換", d.row("主號")))
 
 
 def settings(d):
@@ -169,7 +178,11 @@ def settings(d):
     d.shot("reminder")
     d.button("看差異", dock).click()
     dlg = d.dialog("遊戲設定的差異：副號")
-    d.until("the table lists all 13", lambda: dlg.locator("tbody tr").count(), 13)
+    rows = dlg.locator("tbody tr")
+    d.until("the tables have all 13", rows.count, 13)
+    for i in range(13):
+        d.see(f"difference {i + 1} can be read", rows.nth(i).locator("td").last)
+    rows.first.scroll_into_view_if_needed()
     d.shot("differences")
     d.button("關閉", dlg).click()
 
@@ -179,6 +192,10 @@ def settings(d):
     d.toast("到「副號」")
     d.gone("reminder goes away", dock.get_by_text("的遊戲設定跟你存的不一樣"))
     d.ok("the settings file changed on disk", digest() != before)
+    d.menu("副號", "跟我的遊戲設定比較…")
+    dlg = d.dialog("遊戲設定的差異：副號")
+    d.see("comparing again finds no difference", dlg.get_by_text("完全一樣"))
+    d.button("關閉", dlg).click()
     d.shot("applied")
     d.menu("副號", "還原上次套用前的設定…")
     d.button("還原", d.dialog("還原上次套用前的設定")).click()
@@ -194,7 +211,9 @@ def backup(d):
     dlg.locator("textarea").fill("匯入號,import-login,fake-pw,Import#TW2,TW2,匯入備註\n主號,x,y,Main#TW2,TW2,")
     d.button("預覽", dlg).click()
     d.see("preview counts new and duplicate lines", dlg.get_by_text("將新增 1 筆；略過重複 1 筆"))
-    d.ok("preview does not show the password", "fake-pw" not in dlg.inner_text())
+    shown = dlg.locator("table.preview")
+    values = shown.locator("input").evaluate_all("els => els.map(e => e.value)")
+    d.ok("preview does not show the password", "fake-pw" not in shown.inner_html() + " ".join(values))
     d.shot("import-preview")
     d.button("匯入", dlg).click()
     d.toast("已匯入 1 筆")

@@ -21,11 +21,11 @@ python .claude/skills/verify-lam/scripts/verify.py run switch backup    # only t
 python .claude/skills/verify-lam/scripts/verify.py run --script my.py   # your own `def journey(d): ...`
 ```
 
-Each journey gets its own demo and goes launch → doctor → drive → evidence → teardown. Exit 0 means all passed. The build is incremental and embeds `lam/web`, so edited web files are picked up.
+Each journey gets its own demo and goes launch → doctor → drive → evidence → teardown. Exit 0 means all passed. After an edit, start one `run` at a time: a second one cannot relink `demo.exe` while the first is using it. The build is incremental and embeds `lam/web`, so edited web files are picked up.
 
 **Then open the screenshots and look at them.** The checks prove that the things they name are on screen, uncovered and working. They do not judge colour, contrast, alignment or wording, and say nothing about parts of the page no check names.
 
-If your change is not covered by a journey in [`features/`](features/README.md), write one with `--script`, and move it into `scripts/journeys.py` if the feature is there to stay. The helpers (`see`, `until`, `toast`, `menu`, `dialog`, `confirm`, `shot`, `league`) are in `scripts/verify.py`, class `Driver`.
+If your change is not covered by a journey in [`features/`](features/README.md), write one with `--script`, and move it into `scripts/journeys.py` if the feature is there to stay. The helpers (`see`, `ready`, `until`, `toast`, `menu`, `dialog`, `confirm`, `shot`, `league`) are in `scripts/verify.py`, class `Driver`.
 
 ## Launch by hand
 
@@ -53,7 +53,7 @@ A proof needs the action and the state after it. For anything saved, reload the 
 
 ## Cleanup
 
-`run` and `down` kill only the pid they started, after checking it is `demo.exe`, and delete its data dir under `%TEMP%\lam-verify`. If a run was killed midway, a leftover `demo.exe` blocks the next build ("Access denied"). Find it, check that its path is this repo's `lam\target\debug\examples`, and stop it by pid. Then delete its leftover folder in `%TEMP%\lam-verify`.
+`run` and `down` kill only the pid they started, after checking it is `demo.exe`, and delete its data dir under `%TEMP%\lam-verify`. If a run was killed midway, a leftover `demo.exe` blocks the next build (`LNK1104`). Find it, check that its path is this repo's `lam\target\debug\examples`, and stop it by pid. Then delete its leftover folder in `%TEMP%\lam-verify`.
 
 ## What this cannot prove
 

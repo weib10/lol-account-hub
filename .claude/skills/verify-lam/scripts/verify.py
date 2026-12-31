@@ -167,6 +167,16 @@ class Driver:
             self.page.wait_for_timeout(50)
         self.ok(what, not why, why)
 
+    def ready(self, what, loc):
+        """Seen and usable. The page blocks buttons with aria-disabled, which `see` alone would accept."""
+        self.see(what, loc)
+        self.until(f"{what} (enabled)", lambda: loc.first.is_enabled() and loc.first.get_attribute("aria-disabled") != "true", True)
+
+    def not_in_page(self, what, secret):
+        """Neither in the markup nor typed into a field."""
+        values = self.page.locator("input, textarea").evaluate_all("els => els.map(e => e.value)")
+        self.ok(what, secret not in self.page.content() and not any(secret in v for v in values), "found it")
+
     def gone(self, what, loc):
         with contextlib.suppress(Exception):
             loc.first.wait_for(state="hidden", timeout=WAIT)
@@ -195,7 +205,9 @@ class Driver:
         return self.page.locator("#list > li").filter(has=self.page.locator(".nick", has_text=re.compile(f"^{re.escape(nickname)}$")))
 
     def names(self):
-        return self.page.locator("#list > li .nick").all_inner_texts()
+        """Nicknames a person can see: hidden or fully transparent rows do not count."""
+        return self.page.locator("#list > li .nick").evaluate_all(
+            "els => els.filter(e => e.checkVisibility({opacityProperty: true, visibilityProperty: true})).map(e => e.innerText)")
 
     def menu(self, nickname, item):
         self.button("更多", self.row(nickname)).click()
@@ -289,10 +301,12 @@ def load(path):
     return mod
 
 
-def prune():
+def prune(current):
     """Keep the newest KEEP_RUNS evidence folders; only names this script makes are considered."""
     runs = sorted(p for p in EVIDENCE.iterdir() if p.is_dir() and re.fullmatch(r"\d{8}-\d{6}(-\d+)?", p.name))
     for old in runs[:-KEEP_RUNS]:
+        if old == current:  # the clock moved back
+            continue
         shutil.rmtree(old, ignore_errors=True)
 
 
@@ -312,7 +326,7 @@ def cmd_run(a):
     built = time.time() - t0
     run = EVIDENCE / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
     run.mkdir(parents=True)
-    prune()
+    prune(run)
     failed = 0
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         for f in concurrent.futures.as_completed([pool.submit(drive, n, j, run / n) for n, j in todo.items()]):
