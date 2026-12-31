@@ -7,6 +7,8 @@ import pathlib
 def browse(d):
     p = d.page
     d.until("three accounts listed", lambda: sorted(d.names()), sorted(["主號", "副號", "新號"]))
+    for name in ("主號", "副號", "新號"):
+        d.see(f"{name} row can be seen", d.row(name).locator(".nick"))
     main = d.row("主號")
     d.see("主號 is marked as signed in", main.get_by_text("目前登入", exact=True))
     d.see("主號 shows its solo rank", main.get_by_text("金 II · 47 LP"))
@@ -16,7 +18,12 @@ def browse(d):
     box = p.get_by_role("searchbox", name="搜尋")
     box.fill("練英雄")
     d.until("search matches a custom field value", d.names, ["副號"])
+    d.see("the match can be seen", d.row("副號").locator(".nick"))
     d.shot("search")
+    box.fill("fresh#")
+    d.until("search matches a Riot ID, ignoring case", d.names, ["新號"])
+    box.fill("範例資料")
+    d.until("search matches notes", lambda: sorted(d.names()), sorted(["主號", "副號"]))
     box.fill("沒有這個帳號")
     d.see("no-match state offers 清除搜尋", d.button("清除搜尋"))
     d.shot("search-empty")
@@ -30,12 +37,16 @@ def browse(d):
 
     d.row("副號").get_by_role("button", name="Lv 30").click()
     dlg = p.get_by_role("dialog")
-    d.see("status dialog shows the ranked restriction", dlg.get_by_text("排位限制").first)
+    value = dlg.locator("dt", has_text="排位限制").locator("+ dd")
+    d.see("status dialog has a ranked restriction line", value)
+    d.until("its value is 有", lambda: value.inner_text()[:1], "有")
     d.shot("status")
     d.button("關閉", dlg).click()
 
     d.button("卡片").click()
-    d.until("cards layout shows every account", lambda: p.locator("#list .card").count(), 3)
+    d.until("cards layout has every account", lambda: p.locator("#list .card").count(), 3)
+    for name in ("主號", "副號", "新號"):
+        d.see(f"{name} card can be seen", d.row(name).locator(".nick"))
     d.see("card keeps the switch button", d.button("切換", d.row("副號")))
     d.shot("cards")
     d.button("清單").click()
@@ -126,6 +137,11 @@ def switch(d):
     d.league("ChampSelect")
     d.until("champ select disables 切換", lambda: d.button("切換", d.row("主號")).get_attribute("aria-disabled"), "true")
     d.see("the reason is on the page", p.locator("#client-line", has_text="選角中"))
+    posts = []
+    p.on("request", lambda r: posts.append(r.url) if r.method == "POST" and r.url.endswith("/api/switch") else None)
+    d.button("切換", d.row("主號")).click(force=True)
+    p.wait_for_timeout(500)
+    d.ok("clicking it anyway does not start a switch", not posts, str(posts))
     d.shot("champ-select")
     d.league("Lobby")
     d.until("lobby enables it again", lambda: d.button("切換", d.row("主號")).get_attribute("aria-disabled"), None)
@@ -167,6 +183,7 @@ def settings(d):
     d.menu("副號", "還原上次套用前的設定…")
     d.button("還原", d.dialog("還原上次套用前的設定")).click()
     d.toast("還原成上次套用前的設定")
+    d.until("the settings file is back to what it was", digest, before)
     d.shot("undone")
 
 

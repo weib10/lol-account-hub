@@ -19,9 +19,10 @@ EXE = LAM / "target" / "debug" / "examples" / "demo.exe"
 EVIDENCE = SKILL / "evidence"
 SCRATCH = pathlib.Path(tempfile.gettempdir()) / "lam-verify"
 CURRENT = SCRATCH / "current.json"
-# The installed helper owns 41739, and 41740 (port + 1) when phone access is on. Never touch either.
+# The installed helper owns 41739 and, from startup, 41740 (its phone proxy, port + 1). Never touch either.
 RESERVED = {41739, 41740}
 WAIT = 8_000
+KEEP_RUNS = 10
 
 
 class Failed(Exception):
@@ -98,7 +99,7 @@ def doctor(inst):
     if health.get("app") != "lol-account-manager":
         raise Failed(f"unexpected /healthz: {health}")
     norm = lambda s: s.replace("\r\n", "\n")
-    for route, file in {"/app.js": "app.js", "/shared.js": "shared.js", "/style.css": "style.css", "/tokens.css": "tokens.css"}.items():
+    for route, file in {"/": "index.html", "/app.js": "app.js", "/shared.js": "shared.js", "/style.css": "style.css", "/tokens.css": "tokens.css"}.items():
         disk = norm((LAM / "web" / file).read_text("utf-8")).replace('"__LAM_BUILD__"', json.dumps(health["build"]), 1)
         if norm(get(inst, route)) != disk:
             raise Failed(f"{route} is not lam/web/{file} on disk: stale demo.exe, rebuild (run without --no-build)")
@@ -244,6 +245,8 @@ def drive(name, journey, out):
                 page.goto(inst["url"])
                 page.locator("#list > li").first.wait_for()
                 journey(d)
+                if not any(x.startswith("- [") for x in d.lines):
+                    raise Failed("the journey checked nothing")
                 broken = page.evaluate("[...document.images].filter(i => i.complete && !i.naturalWidth).map(i => i.src)")
                 d.ok("no broken images", not broken, str(broken))
                 d.ok("no page or console errors", not d.problems, "; ".join(d.problems))
@@ -286,6 +289,13 @@ def load(path):
     return mod
 
 
+def prune():
+    """Keep the newest KEEP_RUNS evidence folders; only names this script makes are considered."""
+    runs = sorted(p for p in EVIDENCE.iterdir() if p.is_dir() and re.fullmatch(r"\d{8}-\d{6}(-\d+)?", p.name))
+    for old in runs[:-KEEP_RUNS]:
+        shutil.rmtree(old, ignore_errors=True)
+
+
 def cmd_run(a):
     known = load(HERE / "journeys.py").JOURNEYS
     if a.script:
@@ -300,8 +310,9 @@ def cmd_run(a):
     if not a.no_build:
         build()
     built = time.time() - t0
-    run = EVIDENCE / time.strftime("%Y%m%d-%H%M%S")
+    run = EVIDENCE / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
     run.mkdir(parents=True)
+    prune()
     failed = 0
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         for f in concurrent.futures.as_completed([pool.submit(drive, n, j, run / n) for n, j in todo.items()]):

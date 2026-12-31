@@ -118,7 +118,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\phone-access.ps1 -Disable
 
 ```bash
 cd lam && cargo test                                   # API 層整合測試（fakes）＋單元測試
-cargo run --example demo -- <資料夾> 41740             # 用假的 Riot 客戶端跑管理頁，印出一次性開啟網址
+cargo run --example demo -- <資料夾> 41750             # 用假的 Riot 客戶端跑管理頁，印出一次性開啟網址
 LAM_WEB_DIR=$PWD/web cargo run --example demo -- ...   # 網頁檔即時從磁碟讀，改完重新整理即可
 ```
 
@@ -129,6 +129,8 @@ node --test lam/tests/web.test.cjs lam/tests/web.adversarial.test.cjs
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/tests/deploy-lam.tests.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/tests/release-install.tests.ps1
 ```
+
+`.claude/skills/verify-lam/` 是給 coding agent 用的選用 skill：在真的瀏覽器裡走一遍 demo 並截圖（需要 Python、`playwright` 套件與 Chrome 或 Edge；用法見其中的 `SKILL.md`）。
 
 部署腳本預設也會跑這些測試；`-SkipTests` 一併略過。測試只用合成資料與隔離資料夾，不操作正式助手或 Riot Client。
 

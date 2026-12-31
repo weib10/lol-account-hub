@@ -7,7 +7,7 @@ description: Drive the lol-account-hub (lam.exe) management page in a real Chrom
 
 Surface: the desktop web page served by the Rust helper. Everything runs on `cargo run --example demo`'s binary: fake Riot client, fake Windows Hello, fake clipboard, synthetic accounts, a temp data dir.
 
-**Never drive the installed helper.** It owns port 41739, plus 41740 when phone access is on, so the README's example port 41740 can collide with it. The script picks a free port and refuses both. Do not touch `%LOCALAPPDATA%\lol-account-manager`, `bin\lam.exe`, or a real Riot Client.
+**Never drive the installed helper.** It owns ports 41739 and 41740 from startup, whether or not phone access is on. The script picks a free port and refuses both. Do not touch `%LOCALAPPDATA%\lol-account-manager`, `bin\lam.exe`, or a real Riot Client.
 
 Needs: cargo, Python with `playwright` (`pip install playwright`), and installed Chrome or Edge. `playwright install` is not needed; the browser runs headless with a throwaway profile.
 
@@ -23,7 +23,7 @@ python .claude/skills/verify-lam/scripts/verify.py run --script my.py   # your o
 
 Each journey gets its own demo and goes launch → doctor → drive → evidence → teardown. Exit 0 means all passed. The build is incremental and embeds `lam/web`, so edited web files are picked up.
 
-**Then open the screenshots and look at them.** The checks prove things are present, uncovered and working. They do not judge colour, contrast, alignment or wording.
+**Then open the screenshots and look at them.** The checks prove that the things they name are on screen, uncovered and working. They do not judge colour, contrast, alignment or wording, and say nothing about parts of the page no check names.
 
 If your change is not covered by a journey in [`features/`](features/README.md), write one with `--script`, and move it into `scripts/journeys.py` if the feature is there to stay. The helpers (`see`, `until`, `toast`, `menu`, `dialog`, `confirm`, `shot`, `league`) are in `scripts/verify.py`, class `Driver`.
 
@@ -35,11 +35,11 @@ python .claude/skills/verify-lam/scripts/verify.py doctor
 python .claude/skills/verify-lam/scripts/verify.py down
 ```
 
-Ready means the demo printed its `/bootstrap?code=` URL and `/healthz` answers; seeding is finished by then. One `up` at a time. `run` never uses it, so both can go side by side.
+Ready means the demo printed its `/bootstrap?code=` URL and `/healthz` answers; seeding is finished by then. One `up` at a time. `run` never uses it. Run `down` before `run` if any code or web file changed since: an open demo locks `demo.exe`, and the rebuild fails with `LNK1104`.
 
 ## Doctor
 
-Read-only. Passes when the port is owned by the pid we started, `/healthz` says `lol-account-manager`, and the served JS and CSS equal `lam/web` on disk. `run` does this before every drive. "stale demo.exe" means rebuild.
+Read-only. Passes when the port is owned by the pid we started, `/healthz` says `lol-account-manager`, and the served page, JS and CSS equal `lam/web` on disk. It does not notice stale Rust code, so after a Rust change let `run` build (no `--no-build`). `run` does this before every drive. "stale demo.exe" means rebuild.
 
 ## Drive
 
@@ -47,13 +47,13 @@ Playwright, by role and accessible name; account rows by nickname (`d.row("副�
 
 ## Evidence
 
-`.claude/skills/verify-lam/evidence/<time>/<journey>/`: `report.md` (every check, in order), numbered screenshots, and on failure `NN-FAILED.png` plus `FAILED.aria.txt`. Gitignored; teardown never removes it. Delete old runs by hand.
+`.claude/skills/verify-lam/evidence/<time>/<journey>/`: `report.md` (every check, in order), numbered screenshots, and on failure `NN-FAILED.png` plus `FAILED.aria.txt`. Gitignored; teardown never removes it. Each `run` keeps the newest 10 folders and deletes older ones, so copy out anything you want to keep.
 
 A proof needs the action and the state after it. For anything saved, reload the page and check again. Report a journey that did not run as not run.
 
 ## Cleanup
 
-`run` and `down` kill only the pid they started, after checking it is `demo.exe`, and delete its data dir under `%TEMP%\lam-verify`. If a run was killed midway, a leftover `demo.exe` blocks the next build ("Access denied"). Find it, check that its path is this repo's `lam\target\debug\examples`, and stop it by pid.
+`run` and `down` kill only the pid they started, after checking it is `demo.exe`, and delete its data dir under `%TEMP%\lam-verify`. If a run was killed midway, a leftover `demo.exe` blocks the next build ("Access denied"). Find it, check that its path is this repo's `lam\target\debug\examples`, and stop it by pid. Then delete its leftover folder in `%TEMP%\lam-verify`.
 
 ## What this cannot prove
 

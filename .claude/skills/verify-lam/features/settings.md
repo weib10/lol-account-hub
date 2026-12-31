@@ -17,10 +17,9 @@ After switching, the page reminds the user that this account's in-game settings 
 
 Preconditions: baseline; the journey switches to 副號 first.
 
-- `verify.py run settings`. Side effect checked: the demo's `PersistedSettings.json` changes on disk when applied.
+- `verify.py run settings`. Side effects checked: the demo's `PersistedSettings.json` changes on disk when applied, and undo brings back the exact file.
 
 ## Gotchas
 
 - The bar only shows for the signed-in account and hides while a switch runs.
 - `13` comes from the seed in `lam/examples/demo.rs`. Update it here and in the journey if the seed changes.
-- After undo, only the message is checked, not the file.

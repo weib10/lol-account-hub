@@ -22,5 +22,5 @@ Preconditions: baseline.
 ## Gotchas
 
 - The fake switch finishes almost at once, so the progress banner and its cancel button are not covered.
-- 切換 is blocked with `aria-disabled`, not `disabled`.
+- 切換 is blocked with `aria-disabled`, not `disabled`, so a click still lands. The journey clicks it and checks that no switch request goes out.
 - 新號 shows 設定快速登入 instead of 切換.

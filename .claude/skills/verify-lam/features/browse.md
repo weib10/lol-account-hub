@@ -5,7 +5,7 @@ See every account with its rank and restrictions, and narrow the list down.
 ## Sub-features
 
 - `list` rows with rank, chips and the signed-in marker
-- `search` matches names, notes and custom field values; empty state with 清除搜尋
+- `search` matches custom field values, Riot ID and notes (login name, nickname and lock reason not driven); empty state with 清除搜尋
 - `group` filter buttons
 - `status` account status dialog
 - `cards` card layout
