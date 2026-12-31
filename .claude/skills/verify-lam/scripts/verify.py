@@ -128,6 +128,8 @@ SEEN = """el => {
   for (let n = el; n instanceof Element; n = n.parentElement) if (+getComputedStyle(n).opacity < 0.2) return 'transparent';
   const r = el.getClientRects()[0];
   if (!r || r.width < 2 || r.height < 2) return 'no size';
+  const drawn = 'svg, img, input, textarea, select';
+  if (!el.matches(drawn) && !el.querySelector(drawn) && !el.innerText.trim()) return 'blank';
   const x = r.left + r.width / 2, y = r.top + r.height / 2;
   if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return 'outside the window';
   if (getComputedStyle(el).pointerEvents === 'none') return '';
@@ -154,7 +156,7 @@ class Driver:
             raise Failed(f"{what}: {detail}")
 
     def see(self, what, loc):
-        """A person can see it: rendered, on screen, not transparent, not covered."""
+        """A person can see it: rendered, not blank, on screen, not transparent, not covered."""
         why, end = "not found", time.time() + WAIT / 1000
         while time.time() < end:
             try:
@@ -262,14 +264,14 @@ def drive(name, journey, out):
                 broken = page.evaluate("[...document.images].filter(i => i.complete && !i.naturalWidth).map(i => i.src)")
                 d.ok("no broken images", not broken, str(broken))
                 d.ok("no page or console errors", not d.problems, "; ".join(d.problems))
-            except Exception:
+            except (Exception, SystemExit):
                 with contextlib.suppress(Exception):
                     d.shot("FAILED")
                     (out / "FAILED.aria.txt").write_text(page.locator("body").aria_snapshot(), "utf-8")
                 raise
             finally:
                 browser.close()
-    except Exception as e:
+    except (Exception, SystemExit) as e:  # a script calling sys.exit(0) must not look like a pass
         # Playwright's own message (what it waited for, what was in the way) says more than the stack.
         error = str(e) if isinstance(e, Failed) or type(e).__module__.startswith("playwright") else traceback.format_exc()
         error = "\n".join(error.splitlines()[:14])
@@ -312,6 +314,8 @@ def prune(current):
 
 def cmd_run(a):
     known = load(HERE / "journeys.py").JOURNEYS
+    if a.script and a.journeys:
+        raise SystemExit("give journey names or --script, not both")
     if a.script:
         p = pathlib.Path(a.script).resolve()
         todo = {p.stem: load(p).journey}

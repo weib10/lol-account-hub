@@ -43,7 +43,7 @@ Read-only. Passes when the port is owned by the pid we started, `/healthz` says 
 
 ## Drive
 
-Playwright, by role and accessible name; account rows by nickname (`d.row("副號")`). `d.see` is stricter than Playwright's "visible": it also fails when the element is transparent, off screen or covered.
+Playwright, by role and accessible name; account rows by nickname (`d.row("副號")`). `d.see` is stricter than Playwright's "visible": it also fails when the element is blank, transparent, off screen or covered.
 
 ## Evidence
 
