@@ -188,6 +188,8 @@ def settings(d):
     for i in range(13):
         for part, cell in (("name", "th"), ("current value", "td:nth-of-type(1)"), ("saved value", "td:nth-of-type(2)")):
             d.see(f"difference {i + 1}: {part} can be read", rows.nth(i).locator(cell))
+    volume = rows.filter(has_text="MasterVolume").locator("td")
+    d.until("now and saved are in the right columns", volume.all_inner_texts, ["25%", "80%"])
     rows.first.scroll_into_view_if_needed()
     d.shot("differences")
     d.button("關閉", dlg).click()

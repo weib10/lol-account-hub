@@ -128,6 +128,7 @@ SEEN = """el => {
   for (let n = el; n instanceof Element; n = n.parentElement) if (+getComputedStyle(n).opacity < 0.2) return 'transparent';
   const r = el.getClientRects()[0];
   if (!r || r.width < 2 || r.height < 2) return 'no size';
+  if (el.matches('svg') && !el.getBBox().width && !el.getBBox().height) return 'blank icon';
   const drawn = 'svg, img, input, textarea, select';
   if (!el.matches(drawn) && !el.querySelector(drawn) && !el.innerText.trim()) return 'blank';
   const x = r.left + r.width / 2, y = r.top + r.height / 2;
@@ -147,7 +148,7 @@ class Driver:
 
     def _console(self, m):
         # 423 is the normal "locked, ask Windows Hello" answer; the page unlocks and retries.
-        if m.type == "error" and "423" not in m.text:
+        if m.type == "error" and "status of 423" not in m.text:
             self.problems.append(f"console: {m.text}")
 
     def ok(self, what, passed, detail=""):
@@ -261,6 +262,8 @@ def drive(name, journey, out):
                 journey(d)
                 if not any(x.startswith("- [") for x in d.lines):
                     raise Failed("the journey checked nothing")
+                if any(x.startswith("- [ ]") for x in d.lines):
+                    raise Failed("the journey swallowed a failed check")
                 broken = page.evaluate("[...document.images].filter(i => i.complete && !i.naturalWidth).map(i => i.src)")
                 d.ok("no broken images", not broken, str(broken))
                 d.ok("no page or console errors", not d.problems, "; ".join(d.problems))
@@ -318,7 +321,10 @@ def cmd_run(a):
         raise SystemExit("give journey names or --script, not both")
     if a.script:
         p = pathlib.Path(a.script).resolve()
-        todo = {p.stem: load(p).journey}
+        try:
+            todo = {p.stem: load(p).journey}
+        except SystemExit:
+            raise Failed(f"{p.name} exited while loading; nothing was verified")
     else:
         bad = set(a.journeys) - set(known)
         if bad:
