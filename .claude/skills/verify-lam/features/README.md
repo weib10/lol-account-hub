@@ -22,7 +22,10 @@ One saved 我的遊戲設定 comes from 主號. Its differences from 副號 are 
 - [switch](./switch.md): switch account, champ-select block, account lock
 - [settings](./settings.md): 我的遊戲設定 reminder, differences, apply, undo
 - [backup](./backup.md): import, snapshot, restore
+- [goals](./goals.md): solo and flex rank goals, progress, reached
+- [groups](./groups.md): add, rename, delete, move an account, filter
+- [phone](./phone.md): pair, reveal with Face ID, edit, conflict, remove the phone
 
 ## Not mapped yet
 
-Rank goals, groups and custom-field management, theme, match-history site, idle lock, linking the current login, failed or cancelled switches, helper disconnect, the phone page.
+Custom-field management, theme, match-history site, idle lock, linking the current login, failed or cancelled switches, helper disconnect.

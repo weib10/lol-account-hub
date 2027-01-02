@@ -8,7 +8,7 @@
 
 Exit code 0 = every journey passed. See ../SKILL.md.
 """
-import argparse, concurrent.futures, contextlib, importlib.util, json, os, pathlib, re, shutil
+import argparse, concurrent.futures, contextlib, http.client, importlib.util, json, os, pathlib, re, shutil
 import socket, subprocess, sys, tempfile, time, traceback, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -23,6 +23,9 @@ CURRENT = SCRATCH / "current.json"
 RESERVED = {41739, 41740}
 WAIT = 8_000
 KEEP_RUNS = 10
+# What `phone-access.ps1 -Enable` would write. Reserved names: nothing real answers to them.
+PHONE = {"host": "pc.example.ts.net", "port": 8443, "owner_login": "owner@example.com"}
+PHONE_ORIGIN = f"https://{PHONE['host']}:{PHONE['port']}"
 
 
 class Failed(Exception):
@@ -98,12 +101,30 @@ def doctor(inst):
     health = json.loads(get(inst, "/healthz"))
     if health.get("app") != "lol-account-manager":
         raise Failed(f"unexpected /healthz: {health}")
-    norm = lambda s: s.replace("\r\n", "\n")
-    for route, file in {"/": "index.html", "/app.js": "app.js", "/shared.js": "shared.js", "/style.css": "style.css", "/tokens.css": "tokens.css"}.items():
-        disk = norm((LAM / "web" / file).read_text("utf-8")).replace('"__LAM_BUILD__"', json.dumps(health["build"]), 1)
-        if norm(get(inst, route)) != disk:
-            raise Failed(f"{route} is not lam/web/{file} on disk: stale demo.exe, rebuild (run without --no-build)")
+    same_as_disk({"/": "index.html", "/app.js": "app.js", "/shared.js": "shared.js", "/style.css": "style.css", "/tokens.css": "tokens.css"},
+                 lambda route: get(inst, route), health["build"])
     return health["build"]
+
+
+def same_as_disk(files, fetch, build_id=""):
+    norm = lambda s: s.replace("\r\n", "\n")
+    for route, file in files.items():
+        disk = norm((LAM / "web" / file).read_text("utf-8")).replace('"__LAM_BUILD__"', json.dumps(build_id), 1)
+        if norm(fetch(route)) != disk:
+            raise Failed(f"{route} is not lam/web/{file} on disk: stale demo.exe, rebuild (run without --no-build)")
+
+
+def as_tailscale(inst, method, path, headers, body=None):
+    """Hand the phone's request to the demo the way Tailscale Serve plus the helper's own proxy would."""
+    secret = (pathlib.Path(inst["data"]) / "demo-serve-secret.txt").read_text("utf-8")
+    con = http.client.HTTPConnection("127.0.0.1", inst["port"], timeout=5)
+    try:
+        con.request(method, path, body, {**headers, "host": f"{PHONE['host']}:{PHONE['port']}",
+            "tailscale-user-login": PHONE["owner_login"], "x-forwarded-proto": "https", "x-lam-serve": secret})
+        r = con.getresponse()
+        return r.status, dict(r.getheaders()), r.read()
+    finally:
+        con.close()
 
 
 def stop(inst):
@@ -140,15 +161,29 @@ SEEN = """el => {
 
 
 class Driver:
-    def __init__(self, page, inst, out):
+    EXPECTED = ("status of 423",)  # the normal "locked, ask Windows Hello" answer; the page unlocks and retries
+
+    def __init__(self, page, inst, out, first=None):
         self.page, self.inst, self.out = page, inst, out
-        self.lines, self.shots, self.problems = [], 0, []
+        # A phone opened by the journey reports into the same list as the desktop page.
+        self.lines, self.problems, self.screens = (first.lines, first.problems, first.screens) if first else ([], [], [])
+        self.screens.append(self)
         page.on("pageerror", lambda e: self.problems.append(f"page error: {e}"))
         page.on("console", self._console)
 
+    @contextlib.contextmanager
+    def refused(self, status):
+        """The helper must turn the action down with this status, and the console error that causes is not a problem."""
+        text = f"status of {status}"
+        self.EXPECTED = (*type(self).EXPECTED, text)
+        try:
+            with self.page.expect_console_message(lambda m: text in m.text):
+                yield
+        finally:
+            self.EXPECTED = type(self).EXPECTED
+
     def _console(self, m):
-        # 423 is the normal "locked, ask Windows Hello" answer; the page unlocks and retries.
-        if m.type == "error" and "status of 423" not in m.text:
+        if m.type == "error" and not any(x in m.text for x in self.EXPECTED):
             self.problems.append(f"console: {m.text}")
 
     def ok(self, what, passed, detail=""):
@@ -195,8 +230,7 @@ class Driver:
         self.ok(what, got == want, f"want {want!r}, got {got!r}")
 
     def shot(self, name):
-        self.shots += 1
-        file = f"{self.shots:02d}-{name}.png"
+        file = f"{sum('![' in x for x in self.lines) + 1:02d}-{name}.png"
         self.page.screenshot(path=str(self.out / file), animations="disabled")
         self.lines.append(f"  - ![{name}]({file})")
 
@@ -217,7 +251,20 @@ class Driver:
         self.page.get_by_role("menuitem", name=item, exact=True).click()
 
     def toast(self, text):
-        self.see(f"toast says {text!r}", self.page.locator("#toast", has_text=text))
+        what, toast = f"toast says {text!r}", self.page.locator("#toast", has_text=text)
+        if not self.page.locator("dialog:modal").count():
+            return self.see(what, toast)
+        # An open dialog makes the toast inert, and hit testing skips inert elements. Compare pixels with and without it.
+        with contextlib.suppress(Exception):
+            toast.wait_for(timeout=WAIT)
+        self.ok(what, toast.is_visible(), "not shown")
+        area = toast.bounding_box()
+        look = lambda: self.page.screenshot(clip=area, animations="disabled")
+        shown = look()
+        toast.evaluate("t => { t.style.visibility = 'hidden' }")
+        without = look()
+        toast.evaluate("t => { t.style.visibility = '' }")
+        self.ok(what, shown != without and shown == look(), "covered by the dialog")
 
     def dialog(self, title):
         dlg = self.page.get_by_role("dialog", name=title, exact=True)
@@ -242,6 +289,54 @@ class Driver:
         over = self.page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
         self.ok(f"{what}: page does not scroll sideways", over <= 0, f"{over}px too wide")
 
+    def phone(self):
+        """Turn phone access on and open the phone page in a phone-sized browser with an empty passkey store."""
+        (pathlib.Path(self.inst["data"]) / "remote.json").write_text(json.dumps(PHONE), "utf-8")
+        return Phone(self)
+
+
+class Phone(Driver):
+    """The phone page over HTTPS at its Tailscale name. Tailscale is `as_tailscale`; Face ID is Chrome's virtual authenticator."""
+    EXPECTED = ("status of 401",)  # not signed in: the page shows the Face ID screen
+
+    def __init__(self, desktop):
+        inst = desktop.inst
+        same_as_disk({"/m/": "m.html", "/m/m.js": "m.js", "/m/shared.js": "shared.js", "/m/m.css": "m.css", "/m/tokens.css": "tokens.css"},
+                     lambda route: as_tailscale(inst, "GET", route, {})[2].decode("utf-8"))
+        ctx = desktop.page.context.browser.new_context(viewport={"width": 390, "height": 844}, locale="zh-TW",
+                                                       device_scale_factor=2, is_mobile=True, has_touch=True)
+        ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=PHONE_ORIGIN)
+        ctx.route(f"{PHONE_ORIGIN}/**", self._forward)
+        page = ctx.new_page()
+        page.set_default_timeout(WAIT)
+        page.clock.install()  # so a journey can skip the 30 s a password stays up
+        super().__init__(page, inst, desktop.out, desktop)
+        self.cdp = ctx.new_cdp_session(page)
+        self.cdp.send("WebAuthn.enable")
+        self.authenticator = self.cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
+            "protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": True,
+            "isUserVerified": True, "automaticPresenceSimulation": True}})["authenticatorId"]
+        page.goto(f"{PHONE_ORIGIN}/m/")
+
+    def _forward(self, route):
+        req = route.request
+        status, headers, body = as_tailscale(self.inst, req.method, req.url.removeprefix(PHONE_ORIGIN), req.all_headers(), req.post_data_buffer)
+        route.fulfill(status=status, headers=headers, body=body)
+
+    def face_id(self, works):
+        """False: the next Face ID prompts fail, as when the user cancels."""
+        self.cdp.send("WebAuthn.setUserVerified", {"authenticatorId": self.authenticator, "isUserVerified": works})
+
+    def card(self, nickname):
+        return self.page.locator("main > .card").filter(has=self.page.locator(".title", has_text=re.compile(f"{re.escape(nickname)}$")))
+
+    def names(self):
+        return self.page.locator("main > .card > .title").all_inner_texts()
+
+    def reload(self):
+        self.page.reload()
+        self.page.locator("main > :not(p)").first.wait_for()
+
 
 def drive(name, journey, out):
     from playwright.sync_api import sync_playwright
@@ -264,13 +359,16 @@ def drive(name, journey, out):
                     raise Failed("the journey checked nothing")
                 if any(x.startswith("- [ ]") for x in d.lines):
                     raise Failed("the journey swallowed a failed check")
-                broken = page.evaluate("[...document.images].filter(i => i.complete && !i.naturalWidth).map(i => i.src)")
+                broken = [src for s in d.screens for src in s.page.evaluate(
+                    "[...document.images].filter(i => i.complete && !i.naturalWidth).map(i => i.src)")]
                 d.ok("no broken images", not broken, str(broken))
                 d.ok("no page or console errors", not d.problems, "; ".join(d.problems))
             except (Exception, SystemExit):
-                with contextlib.suppress(Exception):
-                    d.shot("FAILED")
-                    (out / "FAILED.aria.txt").write_text(page.locator("body").aria_snapshot(), "utf-8")
+                for s in d.screens:
+                    label = "FAILED-phone" if isinstance(s, Phone) else "FAILED"
+                    with contextlib.suppress(Exception):
+                        s.shot(label)
+                        (out / f"{label}.aria.txt").write_text(s.page.locator("body").aria_snapshot(), "utf-8")
                 raise
             finally:
                 browser.close()

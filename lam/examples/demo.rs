@@ -133,6 +133,9 @@ fn main() {
         });
     }
 
+    // 手機頁（/m/）只收帶著代理密鑰的請求。demo 沒有 Tailscale，把密鑰寫出來讓驗證腳本扮演那一段；正式版只留在記憶體
+    std::fs::write(dir_for_league.join("demo-serve-secret.txt"), app.serve_secret()).expect("demo serve secret");
+
     let code = app.issue_bootstrap_code(app.launcher_secret()).unwrap();
     println!("http://127.0.0.1:{port}/bootstrap?code={code}");
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();

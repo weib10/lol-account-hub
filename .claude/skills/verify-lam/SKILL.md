@@ -1,11 +1,11 @@
 ---
 name: verify-lam
-description: Drive the lol-account-hub (lam.exe) management page in a real Chrome/Edge against the fake-Riot demo and capture screenshots. Use after changing lam/web or anything the page shows, before calling a UI change done, or when asked for screenshots of the page. The repo's own web tests run on a fake DOM and cannot see layout, overlap or clicks that miss.
+description: Drive the lol-account-hub (lam.exe) management page and its phone page (/m/) in a real Chrome/Edge against the fake-Riot demo and capture screenshots. Use after changing lam/web or anything the page shows, before calling a UI change done, or when asked for screenshots of the page. The repo's own web tests run on a fake DOM and cannot see layout, overlap or clicks that miss.
 ---
 
 # Verify the lam management page
 
-Surface: the desktop web page served by the Rust helper. Everything runs on `cargo run --example demo`'s binary: fake Riot client, fake Windows Hello, fake clipboard, synthetic accounts, a temp data dir.
+Surface: the desktop web page and the phone page (`/m/`) served by the Rust helper. Everything runs on `cargo run --example demo`'s binary: fake Riot client, fake Windows Hello, fake clipboard, synthetic accounts, a temp data dir.
 
 **Never drive the installed helper.** It owns ports 41739 and 41740 from startup, whether or not phone access is on. The script picks a free port and refuses both. Do not touch `%LOCALAPPDATA%\lol-account-manager`, `bin\lam.exe`, or a real Riot Client.
 
@@ -16,7 +16,7 @@ Needs: cargo, Python with `playwright` (`pip install playwright`), and installed
 From the repo root:
 
 ```bash
-python .claude/skills/verify-lam/scripts/verify.py run                  # every journey, about 11 s once built
+python .claude/skills/verify-lam/scripts/verify.py run                  # every journey, about 20 s once built
 python .claude/skills/verify-lam/scripts/verify.py run switch backup    # only these
 python .claude/skills/verify-lam/scripts/verify.py run --script my.py   # your own `def journey(d): ...`
 ```
@@ -25,7 +25,7 @@ Each journey gets its own demo and goes launch → doctor → drive → evidence
 
 **Then open the screenshots and look at them.** The checks prove that the things they name are on screen, uncovered and working. They do not judge colour, contrast, alignment or wording, and say nothing about parts of the page no check names.
 
-If your change is not covered by a journey in [`features/`](features/README.md), write one with `--script`, and move it into `scripts/journeys.py` if the feature is there to stay. The helpers (`see`, `ready`, `until`, `toast`, `menu`, `dialog`, `confirm`, `shot`, `league`) are in `scripts/verify.py`, class `Driver`.
+If your change is not covered by a journey in [`features/`](features/README.md), write one with `--script`, and move it into `scripts/journeys.py` if the feature is there to stay. The helpers (`see`, `ready`, `until`, `toast`, `menu`, `dialog`, `confirm`, `shot`, `league`, `refused` for an error the helper must return, `phone` for the phone page) are in `scripts/verify.py`, class `Driver`.
 
 ## Launch by hand
 
@@ -45,9 +45,11 @@ Read-only. Passes when the port is owned by the pid we started, `/healthz` says 
 
 Playwright, by role and accessible name; account rows by nickname (`d.row("副號")`). `d.see` is stricter than Playwright's "visible": it also fails when the element is blank, transparent, off screen or covered.
 
+`d.phone()` turns phone access on and returns a second driver for `/m/` at 390×844 with touch. Its Face ID is Chrome's virtual authenticator, `m.face_id(False)` makes it fail, and the script adds the headers Tailscale Serve and the helper's proxy would. Accounts there are `m.card("主號")`.
+
 ## Evidence
 
-`.claude/skills/verify-lam/evidence/<time>/<journey>/`: `report.md` (every check, in order), numbered screenshots, and on failure `NN-FAILED.png` plus `FAILED.aria.txt`. Gitignored; teardown never removes it. Each `run` keeps the newest 10 folders and deletes older ones, so copy out anything you want to keep.
+`.claude/skills/verify-lam/evidence/<time>/<journey>/`: `report.md` (every check, in order), numbered screenshots, and on failure `NN-FAILED.png` plus `FAILED.aria.txt` (and `FAILED-phone` for the phone page). Gitignored; teardown never removes it. Each `run` keeps the newest 10 folders and deletes older ones, so copy out anything you want to keep.
 
 A proof needs the action and the state after it. For anything saved, reload the page and check again. Report a journey that did not run as not run.
 
@@ -58,5 +60,9 @@ A proof needs the action and the state after it. For anything saved, reload the 
 ## What this cannot prove
 
 - Real Riot Client, LoL, Windows Hello, DPAPI and the real clipboard: all faked in the demo.
-- The phone page (`/m/`) and passkey pairing: they need Tailscale and HTTPS. See `lam/tests/phone.rs`.
+- The phone page on a phone. The `phone` journey runs the page, the passkey calls and the helper's checks for real, but in desktop Chrome. Not covered, so check on an iPhone when a change touches them:
+  - Safari: its layout, the on-screen keyboard, the notch and home-bar margins, and its clipboard and passkey rules.
+  - Real Face ID and its prompt, including a user cancelling. The journey makes verification fail, which reaches the page as the same error.
+  - Hiding a password after the phone was locked or the app was in the background. The journey only moves the page's clock forward.
+- The way from the phone to the helper: Tailscale Serve, its certificate, the proxy in `lam/src/main.rs` and its check that the caller is `tailscaled`, and `tools/phone-access.ps1`. The journey plays all of it. Who gets refused is tested in `lam/tests/phone.rs`.
 - Installing and deploying: see `tools/tests/`.

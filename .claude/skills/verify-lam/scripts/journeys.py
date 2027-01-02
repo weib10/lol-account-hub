@@ -2,6 +2,7 @@
 `d` is verify.Driver. The matching prose is in ../features/<journey>.md."""
 import hashlib
 import pathlib
+import re
 
 
 def browse(d):
@@ -243,4 +244,233 @@ def backup(d):
     d.shot("restored")
 
 
-JOURNEYS = {f.__name__: f for f in (browse, accounts, credentials, switch, settings, backup)}
+def goals(d):
+    row = d.row("主號")  # solo 金 II · 47 LP, flex unranked
+
+    def edit(tier, division=None, lp=None):
+        row.get_by_label("目標牌位").select_option(tier)
+        if division:
+            row.get_by_label("階級").select_option(division)
+        if lp is not None:
+            row.get_by_label("LP（選填）").fill(lp)
+
+    def bar(what, percent):
+        pbar = row.get_by_role("progressbar", name="目標進度")
+        d.until(f"{what}: the bar says {percent}%", lambda: pbar.first.get_attribute("aria-valuenow"), str(percent))
+        d.until(f"{what}: and is filled that far", lambda: pbar.first.evaluate(
+            "b => Math.round(b.firstElementChild.getBoundingClientRect().width / b.clientWidth * 100)"), percent)
+
+    row.hover()
+    d.button("設定目標", row).click()
+    d.until("no division or LP to pick without a tier", lambda: [row.get_by_label(x).is_visible() for x in ("階級", "LP（選填）")], [False, False])
+    edit("MASTER")
+    d.until("大師 has LP but no division", lambda: [row.get_by_label(x).is_visible() for x in ("階級", "LP（選填）")], [False, True])
+    edit("PLATINUM")
+    d.until("LP waits for a division", row.get_by_label("LP（選填）").is_enabled, False)
+    edit("PLATINUM", "IV", "101")
+    with d.refused(400):
+        d.button("儲存", row).click()
+    d.see("an impossible LP is explained in the editor", row.get_by_text("沒有儲存：LP 要在 0 到 100 之間"))
+    d.shot("refused")
+    edit("PLATINUM", "IV", "")
+    d.button("儲存", row).click()
+    d.toast("目標已儲存")
+    d.see("the row shows the goal and the LP left", row.get_by_text("目標 白金 IV · 還差約 153 LP", exact=True))
+    bar("153 LP left", 62)
+    d.shot("solo")
+
+    d.menu("主號", "設定彈性目標")
+    edit("SILVER")
+    d.button("儲存", row).click()
+    d.toast("目標已儲存")
+    d.see("the flex goal says it is flex", row.get_by_text("彈性目標 銀", exact=True))
+    d.reload()
+    d.see("after reload: solo goal kept", row.get_by_text("目標 白金 IV · 還差約 153 LP", exact=True))
+    d.see("after reload: flex goal kept", row.get_by_text("彈性目標 銀", exact=True))
+    d.button("卡片").click()
+    d.see("the card shows the goal too", row.get_by_text("目標 白金 IV · 還差約 153 LP", exact=True))
+    d.shot("both-card")
+    d.button("清單").click()
+
+    row.get_by_text("目標 白金 IV · 還差約 153 LP", exact=True).click()
+    d.until("the editor starts from the saved goal", lambda: [row.get_by_label(x).input_value() for x in ("目標牌位", "階級")], ["PLATINUM", "IV"])
+    edit("GOLD", "II", "47")
+    d.button("儲存", row).click()
+    d.see("a goal equal to the rank counts as reached", row.get_by_text("已達標 金 II 47 LP", exact=True))
+    bar("reached", 100)
+    d.shot("reached")
+
+    row.get_by_text("已達標 金 II 47 LP", exact=True).click()
+    edit("")
+    d.button("儲存", row).click()
+    d.gone("無目標 removes the solo goal", row.get_by_text("已達標"))
+    d.reload()
+    d.see("after reload: the flex goal is still there", row.get_by_text("彈性目標 銀", exact=True))
+    row.hover()
+    d.ready("after reload: the solo goal is gone and can be set again", d.button("設定目標", row))
+
+
+def groups(d):
+    p = d.page
+    bar = p.get_by_role("group", name="群組")
+    chips = lambda: ["".join(x.split()) for x in bar.get_by_role("button").all_inner_texts()]
+    d.until("filter buttons count their members", chips, ["全部3", "預設2", "副號1"])
+
+    d.button("設定與備份").click()
+    dlg = d.dialog("設定與備份")
+    item = lambda name: dlg.get_by_role("listitem").filter(has=p.get_by_role("button", name="改名")).filter(has_text=re.compile(f"^{name}"))
+    d.until("預設 has no delete button", d.button("刪除", item("預設")).count, 0)
+    box = dlg.get_by_label("新群組名稱")
+    box.fill("副號")
+    with d.refused(409):
+        d.button("新增群組", dlg).click()
+    d.toast("已經有「副號」這個群組")
+    d.until("the typed name stays", box.input_value, "副號")
+    box.fill("備用")
+    d.button("新增群組", dlg).click()
+    d.see("the new group is listed", item("備用"))
+    d.button("改名", item("備用")).click()
+    rename = d.dialog("群組改名")
+    rename.get_by_label("群組名稱").fill("借人")
+    d.button("儲存", rename).click()
+    dlg = d.dialog("設定與備份")
+    d.see("back in settings with the new name", item("借人"))
+    d.shot("settings")
+    d.button("關閉", dlg).click()
+
+    d.menu("新號", "移到群組…")
+    move = d.dialog("移到群組：新號")
+    move.get_by_label("群組").select_option(label="借人")
+    d.button("移動", move).click()
+    d.toast("已移到「借人」")
+    d.see("the row carries the group", d.row("新號").locator(".chip.group", has_text="借人"))
+    d.until("the counts follow", chips, ["全部3", "預設1", "副號1", "借人1"])
+    bar.get_by_role("button", name="借人").click()
+    d.until("the filter keeps its members", d.names, ["新號"])
+    d.reload()
+    d.until("after reload: the filter is remembered", d.names, ["新號"])
+    d.shot("filtered")
+
+    d.button("設定與備份").click()
+    d.button("刪除", item("借人")).click()
+    sure = d.dialog("刪除群組")
+    d.see("it says where the members go", sure.get_by_text("裡面的 1 筆帳號會移回「預設」"))
+    d.shot("delete-confirm")
+    d.confirm(sure, "刪除群組")
+    dlg = d.dialog("設定與備份")
+    d.gone("the group is off the list", item("借人"))
+    d.button("關閉", dlg).click()
+    d.reload()
+    d.until("after reload: everyone is listed again", lambda: sorted(d.names()), sorted(["主號", "副號", "新號"]))
+    d.until("after reload: the member is back in 預設", chips, ["全部3", "預設2", "副號1"])
+    d.shot("deleted")
+
+
+def phone(d):
+    m = d.phone()
+    p = m.page
+    code_box, pair = p.get_by_label("配對碼"), m.button("配對這支手機")
+    m.see("a new phone gets the Face ID screen", m.button("用 Face ID 登入"))
+    code_box.fill("123")
+    pair.click()
+    m.see("a short code is explained under the field", p.get_by_role("alert").filter(has_text="配對碼是 6 位數字"))
+
+    d.button("設定與備份").click()
+    dlg = d.dialog("設定與備份")
+    d.button("配對手機…", dlg).click()
+    code = dlg.locator(".pair-code")
+    d.see("the PC shows a pairing code", code)
+    d.see("and the address to open", dlg.get_by_text("https://pc.example.ts.net:8443/m/", exact=True))
+    d.shot("pc-code")
+    right = code.inner_text()
+    code_box.fill("000000" if right != "000000" else "111111")
+    with m.refused(403):
+        pair.click()
+    m.toast("配對碼不對或已過期")
+    m.shot("login")
+    code_box.fill(right)
+    p.get_by_label("手機名稱").fill("驗證手機")
+    pair.tap()
+    m.toast("配對完成")
+    m.until("the phone lists the accounts", lambda: sorted(m.names()), sorted(["主號", "副號", "新號"]))
+    main, alt = m.card("主號"), m.card("副號")
+    m.see("主號 shows its rank", main.get_by_text("單雙 金 II · 47 LP"))
+    m.see("副號 shows its group", alt.locator(".badge", has_text="副號"))
+    m.see("副號 shows its restriction", alt.locator(".badge.bad", has_text="讀到排位限制"))
+    m.until("新號 has nothing to reveal", m.button("顯示帳密", m.card("新號")).count, 0)
+    m.not_in_page("no password in the page", "demo-pw")
+    m.not_in_page("no login name either", "主號-login")
+    p.evaluate("scrollTo(0, 0)")
+    m.shot("list")
+    for width in (430, 390, 320):
+        p.set_viewport_size({"width": width, "height": 844})
+        m.ready(f"{width}px: 顯示帳密 is reachable", m.button("顯示帳密", main))
+        m.no_sideways_scroll(f"{width}px")
+    p.set_viewport_size({"width": 390, "height": 844})
+
+    m.face_id(False)
+    m.button("顯示帳密", main).tap()
+    m.toast("已取消")
+    m.not_in_page("a failed Face ID reveals nothing", "demo-pw")
+    m.face_id(True)
+    m.button("顯示帳密", main).tap()
+    m.see("Face ID shows the login name", main.get_by_text("主號-login", exact=True))
+    m.see("and the password", main.get_by_text("demo-pw", exact=True))
+    m.button("複製", main).nth(1).tap()
+    m.toast("已複製")
+    m.until("the clipboard has the password", lambda: p.evaluate("navigator.clipboard.readText()"), "demo-pw")
+    m.shot("revealed")
+    p.clock.fast_forward(31_000)
+    m.gone("it hides itself after 30 s", main.get_by_text("demo-pw", exact=True))
+    m.not_in_page("and leaves the page", "demo-pw")
+
+    search = p.get_by_role("searchbox")
+    search.fill("練英雄")
+    m.until("search matches a custom field value", m.names, ["副號"])
+    search.fill("")
+    m.button("封存").tap()
+    m.see("the archive is empty", p.get_by_text("沒有符合的帳號"))
+    m.button("使用中").tap()
+
+    m.button("＋ 縣市", alt).tap()
+    alt.get_by_role("textbox").fill("高雄市")
+    m.button("儲存", alt).tap()
+    m.see("a custom field added on the phone stays on the card", alt.locator(".value", has_text="高雄市"))
+    main.get_by_text("範例資料").tap()
+    main.get_by_role("textbox").fill("手機寫的")
+    d.button("關閉", dlg).click()
+    d.see("the PC page shows the phone's edit without a reload", d.row("副號").get_by_text("高雄市"))
+    d.button("編輯備註", d.row("主號")).click()
+    d.row("主號").get_by_role("textbox", name="備註").fill("電腦寫的")
+    d.page.keyboard.press("Control+Enter")
+    d.toast("備註已儲存")
+    with m.refused(409):
+        m.button("儲存", main).tap()
+    m.see("notes changed on the PC meanwhile are not overwritten", main.get_by_text("別處剛改過，目前存的是：電腦寫的"))
+    m.until("what was typed on the phone is kept", main.get_by_role("textbox").input_value, "手機寫的")
+    m.shot("conflict")
+    m.button("儲存", main).tap()
+    m.see("saving again wins", main.locator(".value", has_text="手機寫的"))
+    m.reload()
+    m.see("after reload: still signed in, notes kept", main.locator(".value", has_text="手機寫的"))
+    d.reload()
+    d.see("after reload: the PC has the phone's notes", d.row("主號").get_by_text("手機寫的"))
+
+    p.context.clear_cookies()
+    m.reload()
+    m.button("用 Face ID 登入").tap()
+    m.until("Face ID signs a paired phone in again", lambda: len(m.names()), 3)
+    d.button("設定與備份").click()
+    d.button("移除", d.dialog("設定與備份").get_by_role("listitem").filter(has_text="驗證手機")).click()
+    d.confirm(d.dialog("移除手機"), "移除手機")
+    d.see("the PC lists no phone", d.dialog("設定與備份").get_by_text("還沒有配對的手機"))
+    m.button("重新整理").tap()
+    m.see("a removed phone is signed out at once", m.button("用 Face ID 登入"))
+    with m.refused(403):
+        m.button("用 Face ID 登入").tap()
+    m.toast("驗證沒有通過")
+    m.until("and its passkey no longer works", m.names, [])
+    m.shot("removed")
+
+
+JOURNEYS = {f.__name__: f for f in (browse, accounts, credentials, switch, settings, backup, goals, groups, phone)}
