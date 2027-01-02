@@ -25,5 +25,4 @@ Preconditions: baseline; `d.phone()` writes `remote.json` into the demo's data d
 
 - The demo writes its proxy secret to `demo-serve-secret.txt` so the script can play the proxy. `lam.exe` keeps it in memory.
 - One `401` in the console is normal: not signed in yet.
-- Known bug (found 2027-01-02): the PC toast 已移除 is hidden the same way as in [groups](./groups.md). The journey checks the device list instead.
 - Not driven: 隱藏, copying the login name, 取消 while editing, wrong code five times.

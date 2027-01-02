@@ -221,6 +221,13 @@ function hideToast() {
   if ("hidePopover" in t && t.matches(":popover-open")) t.hidePopover();
   t.hidden = true;
 }
+/** 後進 top layer 的蓋在上面：提示還在時又打開對話框（刪完群組回到設定），提示要重新進一次才不會被蓋住 */
+function liftToast() {
+  const t = $("#toast");
+  if (!("showPopover" in t) || !t.matches(":popover-open")) return;
+  t.hidePopover();
+  t.showPopover();
+}
 /** stay：不自動消失，由呼叫的人收掉（還在等使用者做某件事的提示） */
 function toast(/** @type {string} */ text, stay = false) {
   const t = $("#toast");
@@ -2361,7 +2368,10 @@ function formDialog(title, /** @type {(Node|null)[]} */ body, onOk, okLabel = "�
     };
     // 從一個對話框換到另一個（例如設定裡按「還原…」）時它已經開著
     const swapped = dlg.open;
-    if (!swapped) dlg.showModal();
+    if (!swapped) {
+      dlg.showModal();
+      liftToast();
+    }
     // 上一個框捲到哪裡也不帶過來。要等框顯示出來才歸零：關著的時候設了沒有用，
     // 重新顯示時瀏覽器還會把上次的捲動位置放回來（實測：設定捲到底、關掉再開，還在底）
     content.scrollTop = 0;

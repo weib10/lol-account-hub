@@ -22,5 +22,5 @@ Preconditions: baseline.
 
 ## Gotchas
 
-- Known bug (found 2027-01-02): the toast 已刪除群組 is hidden, because settings reopens on top of it. The journey checks the result, not that toast. Once fixed, add `d.toast` after the delete.
+- After a delete, settings reopens while the toast is up. The toast must stay on top of it.
 - 刪除群組 is a red confirm button with the 500 ms guard.

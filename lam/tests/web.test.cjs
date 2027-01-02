@@ -1082,6 +1082,27 @@ test("a dialog that replaces another starts at the top, at normal width, with fo
   assert.equal(p.dom.activeElement, field, "showModal does not run again, so autofocus is applied by hand");
 });
 
+// 刪完群組、移除手機會回到設定：提示還在時又開了一個框，後開的框在 top layer 裡蓋在提示上面（實測看不到提示）
+test("a dialog opened while a toast is up does not cover it", () => {
+  const p = dialogPage();
+  const { formDialog, h } = p.fn("formDialog, h");
+  const layer = [];
+  const leave = (x) => { if (layer.includes(x)) layer.splice(layer.indexOf(x), 1); };
+  Object.assign(p.ids["#toast"], {
+    matches: (sel) => sel === ":popover-open" && layer.includes("toast"),
+    showPopover() { layer.push("toast"); },
+    hidePopover() { leave("toast"); },
+  });
+  p.dlg.showModal = function () { this.open = true; layer.push("dialog"); };
+  p.toast("已刪除群組");
+  formDialog("設定", [h("p", {}, "內容")], null);
+  assert.deepEqual(layer, ["dialog", "toast"]);
+  p.dlg.open = false;
+  layer.length = 0;
+  formDialog("設定", [h("p", {}, "內容")], null);
+  assert.deepEqual(layer, ["dialog"], "a toast that is gone is not brought back");
+});
+
 test("a danger confirmation focuses 取消 and ignores a pointer click on the confirm button for half a second", async () => {
   const p = dialogPage();
   const { formDialog, h } = p.fn("formDialog, h");
